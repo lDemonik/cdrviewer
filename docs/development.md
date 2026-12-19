@@ -1,0 +1,82 @@
+# Разработка CDRViewer
+
+## Структура
+
+```text
+public/            веб-корень: index.php, api.php, queue.php, cabinet.php, recording.php, comment.php
+public/assets/     app.js, domain.js, styles.css
+resources/         dashboard.html (шаблон интерфейса)
+src/               PHP-логика: CDR, CEL/history, AMI, авторизация, доступ, отделы, шаблоны
+deploy/            probe.sh, check.php, enable-ami.sh, update.sh, SQL-схемы и справочник
+tests/             Node.js UI/доменные тесты и PHP-тесты
+install.sh         установщик
+VERSION            версия приложения MAJOR.MINOR.PATCH
+CHANGELOG.md       история версий
+```
+
+Composer, фреймворки и сборка не используются: только PHP 8.1+, MariaDB/MySQL,
+веб-сервер и ванильный JS.
+
+## Как устроено
+
+- **Журнал звонков** склеивает CDR-плечи в один логический звонок по `linkedid`
+  (или `uniqueid`/`id`), учитывает CEL и `queue_log` для определения ответа
+  сотрудника, очереди и завершения. Подробности — `src/cdr.php`, `src/history.php`,
+  `src/incoming.php`.
+- **Аналитика** имеет полный профиль `cdr_analytics()` и облегчённый
+  `profile=dashboard`, который считает только показатели дашборда и не трогает
+  CEL/`queue_log` для исходящих и внутренних звонков. Значения обоих профилей
+  должны совпадать для отображаемых метрик.
+- **Живые данные** (очереди, абоненты, прослушивание ChanSpy, подсказка в
+  разговор) получаются через AMI (`src/ami.php`, `src/monitor.php`). AMI
+  необязателен: журнал, аналитика и записи работают без него.
+- **Доступ к разделам** (`src/access.php`) хранится в `data/access.json` и
+  проверяется на каждом API-эндпоинте. Защищённые запросы используют сессию
+  PHP; после проверки доступа блокировка сессии освобождается, чтобы долгая
+  аналитика не блокировала другие вкладки.
+- **Отделы** (`src/departments.php`) — дерево в `data/departments.json`; старый
+  плоский формат мигрирует при первом сохранении. Запись идёт под `flock`.
+- **Хранилища JSON** (`src/auth.php`) пишутся атомарно через временный файл и
+  `rename()`, с общим лимитом 1 МиБ на чтение и запись.
+
+## Версии
+
+- Версия приложения хранится в `VERSION` и подставляется `public/index.php` в
+  подвал и `<meta name="app-version">`.
+- Выпуск патч-версии: обновить `VERSION`, `package.json`, `CHANGELOG.md`.
+- При изменении `styles.css`, `app.js` или `domain.js` поднять версии в
+  `resources/dashboard.html` (и импорте `domain.js` в `app.js`), а также в
+  тестах, где они закреплены.
+- Тесты версии: `tests/version.test.mjs`, `tests/settings.test.php`.
+
+## Тесты и проверки
+
+```bash
+npm test                              # Node.js >= 20
+node --check public/assets/app.js
+php tests/settings.test.php           # и остальные tests/*.test.php без incoming_db
+for f in install.sh deploy/*.sh; do bash -n "$f"; done
+```
+
+`tests/incoming_db.test.php` требует отдельную тестовую БД и
+`CDRVIEWER_TEST_TEMP_TABLES=1`; на реальной станции его не запускать.
+`tests/reset_admin_test.py` предназначен для локального восстановления пароля
+`admin` и требует root.
+
+Клиентские тесты вырезают фрагменты `app.js` по строкам, поэтому порядок
+функций и формулировки в некоторых местах важны — смотрите комментарии в
+`tests/*.test.mjs`.
+
+## Вёрстка
+
+Для интерфейса используется единая система отступов в
+`public/assets/styles.css`:
+
+- `--ui-gap` — между панелями и виджетами;
+- `--ui-pad` — внутренние отступы панелей;
+- `--ui-control-gap` — между контролами в строке;
+- `--ui-button-height`, `--ui-button-pad-x` — обычные кнопки;
+- `--space-1..5` — шкала для новых значений.
+
+Новые разовые `margin`/`padding`/`gap` не добавлять; для исключений
+использовать существующие плотные строки таблиц и компактные режимы.

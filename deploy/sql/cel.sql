@@ -1,0 +1,27 @@
+-- Select the intended database first. This is a new-install schema, not a migration.
+CREATE TABLE IF NOT EXISTS cel (
+  id bigint unsigned NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  eventtype varchar(30) NOT NULL,
+  eventtime datetime(6) NOT NULL,
+  cid_name varchar(80) NOT NULL DEFAULT '',
+  cid_num varchar(80) NOT NULL DEFAULT '',
+  cid_ani varchar(80) NOT NULL DEFAULT '',
+  cid_rdnis varchar(80) NOT NULL DEFAULT '',
+  cid_dnid varchar(80) NOT NULL DEFAULT '',
+  exten varchar(80) NOT NULL DEFAULT '',
+  context varchar(80) NOT NULL DEFAULT '',
+  channame varchar(80) NOT NULL DEFAULT '',
+  appname varchar(80) NOT NULL DEFAULT '',
+  appdata varchar(255) NOT NULL DEFAULT '',
+  amaflags int NOT NULL DEFAULT 0,
+  accountcode varchar(80) NOT NULL DEFAULT '',
+  peeraccount varchar(80) NOT NULL DEFAULT '',
+  uniqueid varchar(150) NOT NULL DEFAULT '',
+  linkedid varchar(150) NOT NULL DEFAULT '',
+  userfield varchar(255) NOT NULL DEFAULT '',
+  peer varchar(80) NOT NULL DEFAULT '',
+  extra varchar(1024) NOT NULL DEFAULT '',
+  KEY idx_eventtime (eventtime),
+  KEY idx_uniqueid (uniqueid),
+  KEY idx_linkedid (linkedid)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

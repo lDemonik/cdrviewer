@@ -1,0 +1,3 @@
+# Optional example only. Review backups, database target and retention before enabling.
+# Uncomment the line below manually after checking the paths and retention policy.
+# 30 5 * * * root /bin/bash /var/www/cdrviewer/deploy/history-cleanup.sh >/dev/null 2>&1

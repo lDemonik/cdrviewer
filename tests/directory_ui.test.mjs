@@ -90,7 +90,7 @@ test('only signed-in users with a valid string extension see callback actions', 
   for (const user of [null, {}, ...invalidNumbers.map(extension => ({ extension }))]) {
     account.user = user;
     context.renderDirectory([{ extension: user?.extension, dialable: true }, { extension: '1001', dialable: true }]);
-    assert.doesNotMatch(content.innerHTML, /data-call-extension|directory-card-actions/);
+    assert.doesNotMatch(content.innerHTML, /data-call-extension|directory-card-actions|directory-card-callable/);
   }
   account.user = { extension: '100', role: 'operator', canMonitor: false };
   context.renderDirectory([
@@ -166,6 +166,12 @@ function callDirectory(admin = false) {
   function checkButtons(numbers, busy = false) {
     const tags = body.innerHTML.match(/<button\b[^>]*>/g) ?? [];
     assert.deepEqual(tags.map(tag => tag.match(/data-call-extension="(\d+)"/)?.[1]), numbers);
+    const cards = [...body.innerHTML.matchAll(/<article\b[^>]*class="([^"]*)"[^>]*>([\s\S]*?)<\/article>/g)];
+    assert.equal(cards.length, (body.innerHTML.match(/<article\b/g) ?? []).length);
+    for (const [, classes, card] of cards) {
+      assert.equal(classes.split(/\s+/).includes('directory-card-callable'), card.includes('data-call-extension='),
+        'Only cards with a call button reserve space for it, including while a call is pending');
+    }
     for (const tag of tags) {
       assert.equal(/\bdisabled\b/.test(tag), busy);
       assert.equal(tag.includes('aria-busy="true"'), busy);
@@ -174,7 +180,7 @@ function callDirectory(admin = false) {
   return { $, context, body, account, requests, prompts, toasts, button, start, checkButtons };
 }
 
-test('the call button sits at the right of the name row above the extension', () => {
+test('the call button remains inside the name row in the card markup', () => {
   for (const admin of [false, true]) {
     const { context, body, checkButtons } = callDirectory(admin);
     context.directoryFilter = 'Carol';
@@ -190,6 +196,19 @@ test('the call button sits at the right of the name row above the extension', ()
   assert.match(styles, /\.directory-card-info\{[^}]*flex:1;/);
   assert.match(styles, /\.directory-card-name-row\{display:flex;align-items:center;gap:var\(--space-2\);min-width:0\}/);
   assert.match(styles, /\.directory-card-name-row \.directory-card-name\{flex:1;min-width:0\}/);
+});
+
+test('call buttons are vertically centered at the right edge of the card', () => {
+  for (const admin of [false, true]) {
+    const { context, checkButtons } = callDirectory(admin);
+    checkButtons(['020', '030']);
+    context.directoryExtensions[1].dialable = false;
+    context.refreshDirectoryView();
+    checkButtons(['030']);
+  }
+  assert.match(styles, /\.directory-card\{[^}]*position:relative;/);
+  assert.match(styles, /\.directory-card-callable \.directory-card-info\{padding-right:calc\(var\(--space-5\) \+ var\(--space-2\)\)\}/);
+  assert.match(styles, /\.directory-card-name-row \.directory-card-actions\{position:absolute;right:var\(--ui-pad\);top:50%;transform:translateY\(-50%\);margin:0\}/);
 });
 
 test('callback buttons require a dialable own card in the full directory, even when filtered', () => {

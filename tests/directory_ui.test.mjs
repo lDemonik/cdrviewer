@@ -102,7 +102,7 @@ test('only signed-in users with a valid string extension see callback actions', 
   const html = content.innerHTML;
   assert.deepEqual([...html.matchAll(/data-call-extension="([^"]*)"/g)].map(match => match[1]), ['1000', '01', '00100', '101']);
   assert.doesNotMatch(html, /data-monitor|data-assign-card| disabled|aria-busy|12" autofocus/);
-  assert.equal(html.match(/<\/div><div class="queue-member-actions directory-card-actions">/g).length, 4);
+  assert.equal(html.match(/<\/strong><div class="queue-member-actions directory-card-actions">/g).length, 4);
   for (const number of ['1000', '01', '00100', '101']) {
     const tag = html.match(new RegExp(`<button\\b[^>]*data-call-extension="${number}"[^>]*>.*?</button>`))?.[0];
     assert.ok(tag?.includes('type="button"') && tag.includes('class="monitor-button"'));
@@ -173,6 +173,24 @@ function callDirectory(admin = false) {
   }
   return { $, context, body, account, requests, prompts, toasts, button, start, checkButtons };
 }
+
+test('the call button sits at the right of the name row above the extension', () => {
+  for (const admin of [false, true]) {
+    const { context, body, checkButtons } = callDirectory(admin);
+    context.directoryFilter = 'Carol';
+    context.refreshDirectoryView();
+    checkButtons(['030']);
+    const html = body.innerHTML;
+    assert.ok(html.includes('<div class="directory-card-info"><div class="directory-card-name-row">'
+      + '<strong class="directory-card-name">Carol</strong>'
+      + '<div class="queue-member-actions directory-card-actions"><button '));
+    assert.ok(html.includes('</button></div></div><span class="directory-card-ext">030</span>'));
+    assert.doesNotMatch(html, /<\/div>\s*<div class="queue-member-actions directory-card-actions">/);
+  }
+  assert.match(styles, /\.directory-card-info\{[^}]*flex:1;/);
+  assert.match(styles, /\.directory-card-name-row\{display:flex;align-items:center;gap:var\(--space-2\);min-width:0\}/);
+  assert.match(styles, /\.directory-card-name-row \.directory-card-name\{flex:1;min-width:0\}/);
+});
 
 test('callback buttons require a dialable own card in the full directory, even when filtered', () => {
   for (const admin of [false, true]) {

@@ -110,7 +110,6 @@ test('only signed-in users with a valid string extension see callback actions', 
     assert.match(tag, /<svg aria-hidden="true"><use href="#i-phone"\/><\/svg>/);
   }
   assert.match(dashboard, /id="i-phone"/);
-  assert.match(styles, /\.directory-card \.directory-card-actions\{[^}]*margin:0;flex-shrink:0/);
   assert.match(styles, /\.directory-card \.monitor-button:focus-visible\{[^}]*outline:2px solid var\(--green\)/);
 });
 
@@ -166,12 +165,7 @@ function callDirectory(admin = false) {
   function checkButtons(numbers, busy = false) {
     const tags = body.innerHTML.match(/<button\b[^>]*>/g) ?? [];
     assert.deepEqual(tags.map(tag => tag.match(/data-call-extension="(\d+)"/)?.[1]), numbers);
-    const cards = [...body.innerHTML.matchAll(/<article\b[^>]*class="([^"]*)"[^>]*>([\s\S]*?)<\/article>/g)];
-    assert.equal(cards.length, (body.innerHTML.match(/<article\b/g) ?? []).length);
-    for (const [, classes, card] of cards) {
-      assert.equal(classes.split(/\s+/).includes('directory-card-callable'), card.includes('data-call-extension='),
-        'Only cards with a call button reserve space for it, including while a call is pending');
-    }
+    assert.doesNotMatch(body.innerHTML, /\bdirectory-card-callable\b/);
     for (const tag of tags) {
       assert.equal(/\bdisabled\b/.test(tag), busy);
       assert.equal(tag.includes('aria-busy="true"'), busy);
@@ -193,12 +187,19 @@ test('the call button remains inside the name row in the card markup', () => {
     assert.ok(html.includes('</button></div></div><span class="directory-card-ext">030</span>'));
     assert.doesNotMatch(html, /<\/div>\s*<div class="queue-member-actions directory-card-actions">/);
   }
+});
+
+test('the call button stays in flex flow and aligns with the center of the name row', () => {
   assert.match(styles, /\.directory-card-info\{[^}]*flex:1;/);
   assert.match(styles, /\.directory-card-name-row\{display:flex;align-items:center;gap:var\(--space-2\);min-width:0\}/);
   assert.match(styles, /\.directory-card-name-row \.directory-card-name\{flex:1;min-width:0\}/);
+  assert.match(styles, /\.directory-card \.directory-card-actions\{[^}]*margin:0;flex-shrink:0/);
+  assert.doesNotMatch(styles, /\.directory-card-callable\b|\.directory-card-info\s*\{[^}]*padding-right\s*:/);
+  assert.doesNotMatch(styles, /\.directory-card\s*\{[^}]*position\s*:\s*relative\b/);
+  assert.doesNotMatch(styles, /\.(?:directory-card-actions|queue-member-actions|monitor-button)\s*\{[^}]*(?:position\s*:\s*(?:absolute|fixed)\b|transform\s*:\s*translate)/);
 });
 
-test('call buttons are vertically centered at the right edge of the card', () => {
+test('a directory refresh removes the call button when a target becomes unavailable for callbacks', () => {
   for (const admin of [false, true]) {
     const { context, checkButtons } = callDirectory(admin);
     checkButtons(['020', '030']);
@@ -206,9 +207,6 @@ test('call buttons are vertically centered at the right edge of the card', () =>
     context.refreshDirectoryView();
     checkButtons(['030']);
   }
-  assert.match(styles, /\.directory-card\{[^}]*position:relative;/);
-  assert.match(styles, /\.directory-card-callable \.directory-card-info\{padding-right:calc\(var\(--space-5\) \+ var\(--space-2\)\)\}/);
-  assert.match(styles, /\.directory-card-name-row \.directory-card-actions\{position:absolute;right:var\(--ui-pad\);top:50%;transform:translateY\(-50%\);margin:0\}/);
 });
 
 test('callback buttons require a dialable own card in the full directory, even when filtered', () => {

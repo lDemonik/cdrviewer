@@ -1,4 +1,4 @@
-import { DIRECTIONS, QUEUE_STATUS, queueSummary, localDate, periodDates, duration, talkDurationLabel, escapeHtml as e, callResult, chainLabel } from './domain.js?v=20261221-40';
+import { DIRECTIONS, QUEUE_STATUS, queueSummary, localDate, periodDates, duration, talkDurationLabel, escapeHtml as e, callResult, chainLabel } from './domain.js?v=20261221-41';
 
 const $ = id => document.getElementById(id);
 const icon = (name, className = '') => `<svg class="${className}" aria-hidden="true"><use href="#i-${name}"/></svg>`;
@@ -687,7 +687,7 @@ function renderDirectory(extensions, query = '', filtered = false, departments =
     const call = canCall
       ? `<div class="queue-member-actions directory-card-actions"><button type="button" class="monitor-button" data-call-extension="${e(member.extension)}" title="Позвонить на номер ${e(member.extension)}" aria-label="Позвонить на номер ${e(member.extension)}"${callBusy ? ' disabled aria-busy="true"' : ''}><svg aria-hidden="true"><use href="#i-phone"/></svg></button></div>`
       : '';
-    return `<article class="directory-card directory-card-${status}${call ? ' directory-card-callable' : ''}" title="${e(label)}"><span class="directory-avatar"><svg aria-hidden="true"><use href="#i-user"/></svg></span><div class="directory-card-info"><div class="directory-card-name-row"><strong class="directory-card-name">${e(named ? member.name : 'Без подписи')}</strong>${call}</div><span class="directory-card-ext">${e(member.extension)}</span>${assign}</div></article>`;
+    return `<article class="directory-card directory-card-${status}" title="${e(label)}"><span class="directory-avatar"><svg aria-hidden="true"><use href="#i-user"/></svg></span><div class="directory-card-info"><div class="directory-card-name-row"><strong class="directory-card-name">${e(named ? member.name : 'Без подписи')}</strong>${call}</div><span class="directory-card-ext">${e(member.extension)}</span>${assign}</div></article>`;
   }).join('');
   return shown.length;
 }

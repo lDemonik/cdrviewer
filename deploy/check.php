@@ -64,6 +64,7 @@ section('Файлы и настройки');
 require $root . '/src/cdr.php';
 require $root . '/src/extensions.php';
 require $root . '/src/auth.php';
+require_once $root . '/src/maintenance.php';
 $isRoot = $user === 'root';
 foreach (['src', 'public', 'deploy'] as $dir) {
     $dirWritable = $isRoot ? ((fileperms("$root/$dir") & 0002) !== 0) : is_writable("$root/$dir");
@@ -106,6 +107,48 @@ if ($public !== false && str_starts_with((realpath($data) ?: $data) . '/', "$pub
     fail("каталог данных $data отсутствует или недоступен на запись",
         "install -d -o root -g $webGroup -m 770 $data");
 }
+
+section('Резервные копии и обслуживание');
+try {
+    $backupSetting = cdr_backup_dir();
+    try {
+        $keep = cdr_backup_keep();
+        ok("политика хранения резервных копий: последние $keep");
+    } catch (Throwable $error) {
+        warn('некорректная настройка backup_keep: ' . $error->getMessage(),
+            'укажите целое число от 1 до 100; автоматическое удаление старых копий отключено');
+    }
+    try {
+        $backupReal = cdr_maintenance_validate_backup_dir($backupSetting);
+        ok("каталог резервных копий доступен: $backupReal");
+    } catch (Throwable $error) {
+        warn('серверные резервные копии недоступны: ' . $error->getMessage(),
+            "создайте каталог backup_dir с владельцем root:$webGroup и правами 770 или измените backup_dir в config.php");
+    }
+} catch (Throwable $error) {
+    warn('некорректная настройка backup_dir: ' . $error->getMessage(),
+        'укажите абсолютный путь вне public/, приложения, данных и записей');
+}
+if (cdr_maintenance_find_tool(['/usr/bin/tar', '/bin/tar']) === null) {
+    warn('tar не найден: резервные копии и обновление недоступны', 'установите пакет tar');
+} else {
+    ok('tar доступен');
+}
+if (cdr_maintenance_find_tool(['/usr/bin/gzip', '/bin/gzip']) === null) {
+    warn('gzip не найден: резервные копии недоступны', 'установите пакет gzip');
+} else {
+    ok('gzip доступен');
+}
+if (!function_exists('proc_open')) {
+    warn('proc_open недоступен: резервные копии недоступны', 'разрешите proc_open в php.ini для PHP-FPM');
+}
+$phpHttps = filter_var(ini_get('allow_url_fopen'), FILTER_VALIDATE_BOOLEAN)
+    && in_array('https', stream_get_wrappers(), true);
+$curlFallback = function_exists('proc_open')
+    && cdr_maintenance_find_tool(['/usr/bin/curl', '/bin/curl']) !== null;
+$phpHttps || $curlFallback ? ok('HTTPS-транспорт для проверки версии доступен')
+    : warn('проверка версии недоступна: нужен allow_url_fopen с обёрткой https или curl при доступном proc_open',
+        'включите allow_url_fopen и openssl в php.ini или установите curl и разрешите proc_open');
 
 section('База данных');
 $pdo = null;

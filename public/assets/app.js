@@ -1,4 +1,4 @@
-import { DIRECTIONS, QUEUE_STATUS, queueSummary, localDate, periodDates, duration, talkDurationLabel, escapeHtml as e, callResult, chainLabel } from './domain.js?v=20261218-35';
+import { DIRECTIONS, QUEUE_STATUS, queueSummary, localDate, periodDates, duration, talkDurationLabel, escapeHtml as e, callResult, chainLabel } from './domain.js?v=20261221-36';
 
 const $ = id => document.getElementById(id);
 const icon = (name, className = '') => `<svg class="${className}" aria-hidden="true"><use href="#i-${name}"/></svg>`;
@@ -1281,9 +1281,10 @@ function clearCabinetState() {
     cabinetStats = EMPTY_CABINET_STATS;
     cabinetStatsToken = (typeof cabinetStatsToken === 'number' ? cabinetStatsToken : 0) + 1;
   }
-  for (const id of ['cabinet-admin', 'access-admin', 'department-admin']) {
+  for (const id of ['cabinet-admin', 'access-admin', 'department-admin', 'maintenance-admin']) {
     const panel = $(id); if (panel) panel.hidden = true;
   }
+  if (typeof resetMaintenance === 'function') resetMaintenance();
   const users = $('admin-users'); if (users) users.innerHTML = '';
   const departments = $('department-list'); if (departments) departments.innerHTML = '';
   const profile = $('profile-content'); if (profile) profile.innerHTML = '<p class="queue-placeholder">Загрузка…</p>';
@@ -1677,6 +1678,7 @@ function renderCabinet() {
   renderAdmin(data);
   renderAccessAdmin(data);
   renderDepartmentAdmin(data);
+  if (typeof renderMaintenanceAdmin === 'function') renderMaintenanceAdmin(data);
   $('cabinet-stats').hidden = false;
   renderCabinetStats();
 }
@@ -1940,6 +1942,422 @@ $('user-form').onsubmit = async event => {
     $('user-error').textContent = error instanceof TypeError ? 'Сервер недоступен' : error.message; $('user-error').hidden = false;
   }
 };
+let maintenanceState = emptyMaintenanceState();
+
+function emptyMaintenanceState() {
+  emptyMaintenanceState.counter = (emptyMaintenanceState.counter || 0) + 1;
+  return {
+    owner: null, csrf: '', generation: emptyMaintenanceState.counter,
+    listLoaded: false, listLoading: false, listController: null, listError: '', listPending: false,
+    backups: [], available: false, writable: false, keep: 10,
+    backupBusy: false, backupController: null, backupStatus: '', backupError: '',
+    versionBusy: false, versionController: null, versionStatus: '', versionError: '', versionResult: null,
+  };
+}
+
+function maintenanceOwnerKey() {
+  return `${account.user?.login || ''}|${account.user?.admin ? 'admin' : 'user'}|${account.csrf || ''}`;
+}
+
+function abortMaintenanceRequests() {
+  if (!maintenanceState) return;
+  maintenanceState.generation += 1;
+  maintenanceState.listController?.abort();
+  maintenanceState.backupController?.abort();
+  maintenanceState.versionController?.abort();
+}
+
+function resetMaintenance() {
+  abortMaintenanceRequests();
+  maintenanceState = emptyMaintenanceState();
+  const panel = $('maintenance-admin'); if (panel) panel.hidden = true;
+  for (const id of ['backup-status', 'backup-error', 'backup-retention', 'version-status', 'version-error', 'version-summary', 'version-meta', 'version-copy-status', 'version-command', 'version-link', 'backup-list']) {
+    const element = $(id);
+    if (!element) continue;
+    if (id === 'backup-list') { element.innerHTML = ''; element.hidden = true; }
+    else if (id === 'version-link') { element.textContent = ''; element.href = ''; element.hidden = true; }
+    else { element.textContent = ''; if (!['backup-status', 'version-status', 'version-copy-status', 'version-summary', 'version-meta', 'version-command'].includes(id)) element.hidden = true; }
+  }
+  const empty = $('backup-empty'); if (empty) empty.hidden = true;
+  for (const id of ['version-result', 'version-command-wrap', 'version-link-wrap']) {
+    const element = $(id); if (element) element.hidden = true;
+  }
+  const save = $('backup-save'); if (save) save.disabled = false;
+  const download = $('backup-download'); if (download) download.disabled = false;
+  const refresh = $('backup-refresh'); if (refresh) refresh.disabled = false;
+  const check = $('version-check'); if (check) check.disabled = false;
+  const copy = $('version-copy'); if (copy) copy.disabled = false;
+}
+
+function formatBytes(size) {
+  const value = Number(size) || 0;
+  if (value < 1024) return `${value} Б`;
+  if (value < 1024 * 1024) return `${(value / 1024).toFixed(1)} КБ`;
+  return `${(value / (1024 * 1024)).toFixed(1)} МБ`;
+}
+
+function setMaintenanceText(element, text) {
+  if (element && element.textContent !== text) element.textContent = text;
+}
+
+function renderMaintenanceBackupList() {
+  if (!maintenanceState) return;
+  const save = $('backup-save'), download = $('backup-download'), refresh = $('backup-refresh');
+  const status = $('backup-status'), error = $('backup-error'), retention = $('backup-retention');
+  const list = $('backup-list'), empty = $('backup-empty');
+  setMaintenanceText(status, maintenanceState.backupStatus);
+  if (error) { setMaintenanceText(error, maintenanceState.backupError); error.hidden = !maintenanceState.backupError; }
+  if (save) save.disabled = maintenanceState.backupBusy || !maintenanceState.available || !maintenanceState.writable;
+  if (download) download.disabled = maintenanceState.backupBusy;
+  if (refresh) refresh.disabled = maintenanceState.listLoading || maintenanceState.backupBusy;
+  if (retention) {
+    const fallback = !maintenanceState.available || !maintenanceState.writable
+      ? 'Каталог серверных резервных копий недоступен. Проверьте backup_dir и права PHP-FPM. Можно скачать новую копию на компьютер.'
+      : `На сервере хранятся последние ${maintenanceState.keep} копий.`;
+    const text = maintenanceState.listError || fallback;
+    setMaintenanceText(retention, text);
+    retention.hidden = !text;
+  }
+  const rows = maintenanceState.backups.filter(item => item && /^cdrviewer-backup-\d{8}-\d{6}\.tar\.gz$/.test(item.name || '')).map(item => {
+    const date = new Date(item.createdAt);
+    const dateText = Number.isNaN(date.getTime()) ? item.createdAt : date.toLocaleString('ru-RU');
+    return `<tr><td>${e(dateText)}</td><td>${e(item.version || '—')}</td><td>${e(formatBytes(item.size))}</td><td class="admin-actions"><button type="button" class="text-button" data-backup-download="${e(item.name)}">Скачать</button></td></tr>`;
+  }).join('');
+  if (list) {
+    const html = rows ? `<table class="admin-table"><thead><tr><th>Дата и время</th><th>Версия</th><th>Размер</th><th><span class="sr-only">Действие</span></th></tr></thead><tbody>${rows}</tbody></table>` : '';
+    if (list.innerHTML !== html) list.innerHTML = html;
+    list.hidden = !rows;
+  }
+  if (empty) empty.hidden = !(maintenanceState.listLoaded && !maintenanceState.listError && maintenanceState.available && maintenanceState.writable && !rows);
+}
+
+function renderMaintenanceVersion() {
+  if (!maintenanceState) return;
+  const check = $('version-check'), status = $('version-status'), error = $('version-error');
+  const result = $('version-result'), summary = $('version-summary'), meta = $('version-meta');
+  const wrap = $('version-command-wrap'), command = $('version-command'), copy = $('version-copy'), copyStatus = $('version-copy-status');
+  const linkWrap = $('version-link-wrap'), link = $('version-link');
+  const current = $('version-current');
+  if (check) check.disabled = maintenanceState.versionBusy;
+  setMaintenanceText(status, maintenanceState.versionStatus);
+  if (error) { setMaintenanceText(error, maintenanceState.versionError); error.hidden = !maintenanceState.versionError; }
+  const data = maintenanceState.versionResult;
+  if (result) result.hidden = !data;
+  if (!data) {
+    setMaintenanceText(summary, '');
+    if (meta) meta.hidden = true;
+    if (linkWrap) linkWrap.hidden = true;
+    if (link) { link.href = ''; link.hidden = true; setMaintenanceText(link, ''); }
+    if (wrap) wrap.hidden = true;
+    setMaintenanceText(command, '');
+    setMaintenanceText(copyStatus, '');
+    return;
+  }
+  if (current && data.current) setMaintenanceText(current, data.current);
+  let message = '';
+  if (data.status === 'update_available') message = `Доступна версия ${data.latest} (установлена ${data.current}).`;
+  else if (data.status === 'current') message = `Установлена последняя версия ${data.current}.`;
+  else if (data.status === 'ahead') message = `Установленная версия ${data.current} новее последней опубликованной (${data.latest || '—'}).`;
+  else message = 'Стабильные релизы или теги пока не опубликованы.';
+  setMaintenanceText(summary, message);
+  if (meta) {
+    const parts = [];
+    if (data.source === 'release') parts.push('Источник: GitHub Release');
+    else if (data.source === 'tag') parts.push('Источник: тег GitHub');
+    if (data.publishedAt) {
+      const published = new Date(data.publishedAt);
+      if (!Number.isNaN(published.getTime())) {
+        parts.push(`${data.dateSource === 'commit' ? 'Дата коммита' : 'Дата'}: ${published.toLocaleDateString('ru-RU')}`);
+      }
+    }
+    if (data.checkedAt) {
+      const checked = new Date(data.checkedAt);
+      if (!Number.isNaN(checked.getTime())) parts.push(`Проверено: ${checked.toLocaleString('ru-RU')}`);
+    }
+    if (data.cached) parts.push('из кэша');
+    setMaintenanceText(meta, parts.join(' · '));
+    meta.hidden = !parts.length;
+  }
+  const safeUrl = typeof data.url === 'string'
+    && /^https:\/\/github\.com\/lDemonik\/cdrviewer\/(?:releases\/tag|tree)\/[A-Za-z0-9._-]+$/.test(data.url)
+    ? data.url : '';
+  if (linkWrap) linkWrap.hidden = !safeUrl;
+  if (link) {
+    if (safeUrl) {
+      link.href = safeUrl;
+      setMaintenanceText(link, data.source === 'release' ? 'Страница релиза' : 'Тег на GitHub');
+      link.hidden = false;
+    } else {
+      link.href = '';
+      setMaintenanceText(link, '');
+      link.hidden = true;
+    }
+  }
+  const hasCommand = Boolean(data.updateAvailable && typeof data.command === 'string' && data.command);
+  if (wrap) wrap.hidden = !hasCommand;
+  setMaintenanceText(command, hasCommand ? data.command : '');
+  if (copy) copy.disabled = !hasCommand || maintenanceState.versionBusy;
+  if (!hasCommand) setMaintenanceText(copyStatus, '');
+}
+
+function renderMaintenanceAdmin(data) {
+  const panel = $('maintenance-admin');
+  if (!panel) return;
+  const user = data?.user;
+  if (!user?.admin) {
+    if (maintenanceState.owner !== null || !panel.hidden) resetMaintenance();
+    panel.hidden = true;
+    return;
+  }
+  const owner = maintenanceOwnerKey();
+  if (maintenanceState.owner !== owner) {
+    abortMaintenanceRequests();
+    maintenanceState = emptyMaintenanceState();
+    maintenanceState.owner = owner;
+    maintenanceState.csrf = account.csrf || '';
+  }
+  panel.hidden = false;
+  renderMaintenanceBackupList();
+  renderMaintenanceVersion();
+  if (!maintenanceState.listLoaded && !maintenanceState.listLoading) loadMaintenanceBackups();
+}
+
+async function maintenancePost(action, body = {}, signal = null) {
+  const sentAccountSeq = typeof accountSeq === 'number' ? accountSeq : 0;
+  const response = await fetch('cabinet.php', {
+    method: 'POST', cache: 'no-store', signal,
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-CDRViewer': '1', 'X-CSRF-Token': account.csrf },
+    body: JSON.stringify({ action, ...body }),
+  });
+  const data = await response.json().catch(() => null);
+  if (response.status === 401 && typeof handleUnauthorized === 'function') {
+    await handleUnauthorized(response, sentAccountSeq);
+  }
+  if (!response.ok || !data || typeof data !== 'object' || Array.isArray(data)) {
+    throw new Error(data && typeof data === 'object' && typeof data.error === 'string' && data.error ? data.error : 'Не удалось выполнить действие');
+  }
+  return data;
+}
+
+async function maintenanceDownload(action, body, signal, isCurrent = null) {
+  const sentAccountSeq = typeof accountSeq === 'number' ? accountSeq : 0;
+  const response = await fetch('cabinet.php', {
+    method: 'POST', cache: 'no-store', signal,
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-CDRViewer': '1', 'X-CSRF-Token': account.csrf },
+    body: JSON.stringify({ action, ...body }),
+  });
+  if (!response.ok) {
+    const data = await response.json().catch(() => null);
+    if (response.status === 401 && typeof handleUnauthorized === 'function') await handleUnauthorized(response, sentAccountSeq);
+    throw new Error(data && typeof data === 'object' && typeof data.error === 'string' && data.error ? data.error : 'Не удалось скачать резервную копию');
+  }
+  const type = (response.headers.get('Content-Type') || '').toLowerCase();
+  if (!(type === 'application/gzip' || type.startsWith('application/gzip;'))) throw new Error('Сервер вернул неожиданный ответ вместо архива');
+  const disposition = response.headers.get('Content-Disposition') || '';
+  const match = disposition.match(/filename="(cdrviewer-backup-\d{8}-\d{6}\.tar\.gz)"/);
+  if (!match) throw new Error('Сервер вернул некорректное имя архива');
+  const blob = await response.blob();
+  if (isCurrent && !isCurrent()) return null;
+  if (!blob.size) throw new Error('Сервер вернул пустой архив');
+  if (isCurrent && !isCurrent()) return null;
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url; link.download = match[1];
+  document.body.append(link); link.click(); link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  return match[1];
+}
+
+async function loadMaintenanceBackups(force = false) {
+  if (!maintenanceState?.owner) return;
+  if (maintenanceState.listLoading) {
+    if (force) maintenanceState.listPending = true;
+    return;
+  }
+  if (!force && maintenanceState.listLoaded) return;
+  const owner = maintenanceState.owner, generation = maintenanceState.generation;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 15000);
+  maintenanceState.listLoading = true;
+  maintenanceState.listController = controller;
+  maintenanceState.listError = '';
+  renderMaintenanceBackupList();
+  try {
+    const data = await maintenancePost('backupList', {}, controller.signal);
+    if (maintenanceState.owner !== owner || maintenanceState.generation !== generation) return;
+    if (typeof data.available !== 'boolean' || !Array.isArray(data.backups)) throw new Error('Сервер вернул некорректный список резервных копий');
+    maintenanceState.available = data.available;
+    maintenanceState.writable = Boolean(data.writable);
+    maintenanceState.keep = Number(data.keep) || 10;
+    maintenanceState.backups = data.backups;
+    maintenanceState.listError = typeof data.warning === 'string' ? data.warning : '';
+    maintenanceState.listLoaded = true;
+  } catch (error) {
+    if (maintenanceState.owner !== owner || maintenanceState.generation !== generation) return;
+    maintenanceState.listLoaded = true;
+    if (error?.name === 'AbortError') {
+      maintenanceState.available = false;
+      maintenanceState.listError = 'Список резервных копий не получен: сервер не ответил вовремя.';
+    } else {
+      maintenanceState.listError = error instanceof TypeError ? 'Сервер недоступен' : (error.message || 'Не удалось загрузить список резервных копий');
+      maintenanceState.available = false;
+    }
+  } finally {
+    clearTimeout(timeout);
+    if (maintenanceState?.listController === controller) {
+      maintenanceState.listController = null;
+      maintenanceState.listLoading = false;
+      renderMaintenanceBackupList();
+      if (maintenanceState.listPending) {
+        maintenanceState.listPending = false;
+        loadMaintenanceBackups(true);
+      }
+    }
+  }
+}
+
+async function createServerBackup() {
+  if (!maintenanceState?.owner || maintenanceState.backupBusy) return;
+  const owner = maintenanceState.owner, generation = maintenanceState.generation;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 40000);
+  maintenanceState.backupBusy = true;
+  maintenanceState.backupController = controller;
+  maintenanceState.backupStatus = 'Создаём резервную копию…';
+  maintenanceState.backupError = '';
+  renderMaintenanceBackupList();
+  try {
+    const data = await maintenancePost('backupCreate', {}, controller.signal);
+    if (maintenanceState.owner !== owner || maintenanceState.generation !== generation) return;
+    if (!data.backup || typeof data.backup.name !== 'string') throw new Error('Сервер вернул некорректный результат резервной копии');
+    maintenanceState.backupStatus = `Резервная копия сохранена: ${data.backup.name} (${formatBytes(data.backup.size)}).`;
+    if (Array.isArray(data.warnings) && data.warnings.length) toast(data.warnings.join(' '));
+    await loadMaintenanceBackups(true);
+  } catch (error) {
+    if (maintenanceState.owner === owner && maintenanceState.generation === generation) {
+      maintenanceState.backupStatus = '';
+      if (error?.name === 'AbortError') {
+        maintenanceState.backupError = 'Не удалось получить результат операции. Обновите список резервных копий перед повторной попыткой.';
+      } else {
+        maintenanceState.backupError = error instanceof TypeError ? 'Сервер недоступен' : (error.message || 'Не удалось создать резервную копию');
+      }
+    }
+  } finally {
+    clearTimeout(timeout);
+    if (maintenanceState?.backupController === controller) {
+      maintenanceState.backupController = null;
+      maintenanceState.backupBusy = false;
+      renderMaintenanceBackupList();
+    }
+  }
+}
+
+async function downloadBackup(name = null) {
+  if (!maintenanceState?.owner || maintenanceState.backupBusy) return;
+  const owner = maintenanceState.owner, generation = maintenanceState.generation;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 90000);
+  maintenanceState.backupBusy = true;
+  maintenanceState.backupController = controller;
+  maintenanceState.backupStatus = name ? 'Скачиваем резервную копию…' : 'Готовим архив для скачивания…';
+  maintenanceState.backupError = '';
+  renderMaintenanceBackupList();
+  try {
+    const isCurrent = () => maintenanceState?.owner === owner
+      && maintenanceState.generation === generation && !controller.signal.aborted;
+    const downloaded = name
+      ? await maintenanceDownload('backupDownloadSaved', { name }, controller.signal, isCurrent)
+      : await maintenanceDownload('backupDownload', {}, controller.signal, isCurrent);
+    if (!downloaded || maintenanceState.owner !== owner || maintenanceState.generation !== generation) return;
+    maintenanceState.backupStatus = `Файл скачан: ${downloaded}`;
+  } catch (error) {
+    if (maintenanceState.owner === owner && maintenanceState.generation === generation) {
+      maintenanceState.backupStatus = '';
+      if (error?.name === 'AbortError') maintenanceState.backupError = 'Скачивание заняло слишком много времени.';
+      else maintenanceState.backupError = error instanceof TypeError ? 'Сервер недоступен' : (error.message || 'Не удалось скачать резервную копию');
+    }
+  } finally {
+    clearTimeout(timeout);
+    if (maintenanceState?.backupController === controller) {
+      maintenanceState.backupController = null;
+      maintenanceState.backupBusy = false;
+      renderMaintenanceBackupList();
+    }
+  }
+}
+
+async function checkApplicationVersion() {
+  if (!maintenanceState?.owner || maintenanceState.versionBusy) return;
+  const owner = maintenanceState.owner, generation = maintenanceState.generation;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 15000);
+  maintenanceState.versionBusy = true;
+  maintenanceState.versionController = controller;
+  maintenanceState.versionStatus = 'Проверяем последнюю версию…';
+  maintenanceState.versionError = '';
+  maintenanceState.versionResult = null;
+  renderMaintenanceVersion();
+  try {
+    const data = await maintenancePost('checkVersion', {}, controller.signal);
+    if (maintenanceState.owner !== owner || maintenanceState.generation !== generation) return;
+    if (typeof data.status !== 'string' || typeof data.current !== 'string') throw new Error('Сервер вернул некорректный результат проверки версии');
+    maintenanceState.versionResult = data;
+    maintenanceState.versionStatus = '';
+  } catch (error) {
+    if (error?.name === 'AbortError') {
+      if (maintenanceState.owner === owner && maintenanceState.generation === generation) maintenanceState.versionError = 'Проверка версии заняла слишком много времени.';
+    } else if (maintenanceState.owner === owner && maintenanceState.generation === generation) {
+      maintenanceState.versionError = error instanceof TypeError ? 'Сервер недоступен' : (error.message || 'Не удалось проверить версию');
+    }
+  } finally {
+    clearTimeout(timeout);
+    if (maintenanceState?.versionController === controller) {
+      maintenanceState.versionController = null;
+      maintenanceState.versionBusy = false;
+      maintenanceState.versionStatus = maintenanceState.versionError ? '' : maintenanceState.versionStatus;
+      renderMaintenanceVersion();
+    }
+  }
+}
+
+async function copyMaintenanceCommand() {
+  const command = maintenanceState?.versionResult?.command;
+  const status = $('version-copy-status');
+  if (typeof command !== 'string' || !command) return;
+  if (status) status.textContent = '';
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(command);
+      if (status) status.textContent = 'Скопировано';
+      return;
+    }
+  } catch {
+    // Clipboard API can be unavailable on plain HTTP; fall back to manual selection.
+  }
+  const pre = $('version-command');
+  try {
+    if (pre && typeof window !== 'undefined' && window.getSelection) {
+      const range = document.createRange();
+      range.selectNodeContents(pre);
+      const selection = window.getSelection();
+      selection.removeAllRanges(); selection.addRange(range);
+    }
+    const ok = typeof document.execCommand === 'function' && document.execCommand('copy');
+    if (status) status.textContent = ok ? 'Скопировано' : 'Выделите команду и нажмите Ctrl+C';
+  } catch {
+    if (status) status.textContent = 'Выделите команду и нажмите Ctrl+C';
+  }
+}
+
+$('backup-save').onclick = createServerBackup;
+$('backup-download').onclick = () => downloadBackup();
+$('backup-refresh').onclick = () => loadMaintenanceBackups(true);
+$('backup-list').addEventListener('click', event => {
+  const button = event.target.closest('[data-backup-download]');
+  if (button) downloadBackup(button.dataset.backupDownload);
+});
+$('version-check').onclick = checkApplicationVersion;
+$('version-copy').onclick = copyMaintenanceCommand;
 setAnalyticsPeriod('today');
 setPeriod('today');
 let bootAttempt = 0;

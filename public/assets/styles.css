@@ -266,3 +266,19 @@ body:not([data-boot="ready"]) .topbar,
 body:not([data-boot="ready"]) #main > :not(#boot-state),
 body:not([data-boot="ready"]) .page-footer{display:none!important}
 @media(max-width:760px){.access-row{flex-wrap:wrap}.access-state{width:100%}}
+.maintenance-body{display:grid;gap:var(--ui-gap);padding:var(--cabinet-pad)}
+.maintenance-section{display:grid;gap:var(--ui-control-gap);padding:var(--ui-pad);border:1px solid var(--ui-border);border-radius:var(--ui-radius);background:#fff}
+.maintenance-section h3{font-size:12px;font-weight:650;margin:0;color:var(--ink)}
+.maintenance-note{margin:0;font-size:10px;line-height:1.6;color:var(--muted)}
+.maintenance-warning{margin:0;padding:var(--space-2);border-radius:6px;background:#fff8e9;color:#8a6a2d;font-size:10px;line-height:1.6}
+.maintenance-actions{display:flex;flex-wrap:wrap;align-items:center;gap:var(--ui-control-gap)}
+.maintenance-status{font-size:10px;color:var(--green)}
+.maintenance-result{margin:0;font-size:11px;line-height:1.6;color:var(--ink)}
+.maintenance-version{display:flex;flex-wrap:wrap;align-items:center;gap:var(--ui-control-gap) var(--ui-gap);font-size:11px}
+.maintenance-version .button{min-height:var(--ui-button-height)}
+.maintenance-backups{border:1px solid var(--ui-border);border-radius:var(--ui-radius);background:#fff}
+.maintenance-backups .admin-table td{height:var(--ui-button-height);padding:var(--space-1) var(--ui-pad);font-size:11px}
+.maintenance-backups .admin-table th{padding:var(--space-2) var(--ui-pad)}
+.maintenance-command{margin:0;padding:var(--space-2);border:1px solid var(--ui-border);border-radius:6px;background:#f6f9f7;color:#40564b;font-family:Consolas,monospace;font-size:10px;line-height:1.6;white-space:pre-wrap;overflow-wrap:anywhere;max-height:220px;overflow:auto;user-select:all}
+.maintenance-admin .queue-error{margin:0;border-radius:6px}
+@media(max-width:760px){.maintenance-actions .button{width:100%}.maintenance-actions .maintenance-status{width:100%}}

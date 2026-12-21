@@ -14,6 +14,10 @@ return [
     // Local directory or a mounted remote recording directory; '' disables playback.
     'recordings' => '/rec',
     'data_dir' => '/var/lib/cdrviewer',
+    // Private server-side backups. Must be outside public/ and the application tree.
+    'backup_dir' => '/var/backups/cdrviewer',
+    // Keep the newest application-managed backups, from 1 to 100.
+    'backup_keep' => 10,
     // One local AMI user handles queues, pause and listening/whispering.
     // Remove the whole ami section if live widgets and pause are not needed.
     'ami' => [

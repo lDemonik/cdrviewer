@@ -8,8 +8,8 @@
   <meta name="app-version" content="{{APP_VERSION}}">
   <title>CDRViewer · Журнал звонков</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='12' fill='%23123a33'/%3E%3Cpath d='M11 24v-8m6 14V10m6 17V13m6 10v-6' stroke='%238ae3ba' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="./assets/styles.css?v=20261218-41">
-  <script type="module" src="./assets/app.js?v=20261218-35"></script>
+  <link rel="stylesheet" href="./assets/styles.css?v=20261221-42">
+  <script type="module" src="./assets/app.js?v=20261221-36"></script>
 </head>
 <body data-view="calls" data-boot="pending">
   <svg class="icon-library" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -167,6 +167,48 @@
             <button class="button primary" type="submit">Сохранить</button><button class="button" type="button" id="department-cancel" hidden>Отменить</button>
             <p class="queue-error" id="department-error" role="alert" hidden></p>
           </form>
+        </section>
+        <section class="panel cabinet-admin maintenance-admin" id="maintenance-admin" aria-labelledby="maintenance-title" hidden>
+          <div class="queue-heading"><div><h2 id="maintenance-title">Обслуживание</h2><span class="queue-interval">резервная копия проекта и проверка версии</span></div><div class="queue-tools"><span id="maintenance-updated" role="status"></span></div></div>
+          <div class="maintenance-body">
+            <section class="maintenance-section" aria-labelledby="backup-title">
+              <h3 id="backup-title">Резервная копия проекта</h3>
+              <p class="maintenance-note">В архив входят файлы приложения, <code>config.php</code> и данные кабинетов (пользователи, доступы, отделы, шаблоны). База данных, записи разговоров и конфигурация Asterisk не входят.</p>
+              <p class="maintenance-warning" id="backup-warning">Архив содержит пароли БД и AMI, а также хеши пользователей — храните его в защищённом месте.</p>
+              <div class="maintenance-actions">
+                <button type="button" class="button primary" id="backup-save">Сохранить на сервер</button>
+                <button type="button" class="button" id="backup-download">Скачать на компьютер</button>
+                <button type="button" class="button" id="backup-refresh">Обновить список</button>
+                <span class="maintenance-status" id="backup-status" role="status" aria-live="polite"></span>
+              </div>
+              <p class="queue-error" id="backup-error" role="alert" hidden></p>
+              <p class="maintenance-note" id="backup-retention" hidden></p>
+              <div class="table-scroll maintenance-backups" id="backup-list" hidden></div>
+              <p class="queue-placeholder" id="backup-empty" hidden>Серверных резервных копий пока нет.</p>
+            </section>
+            <section class="maintenance-section" aria-labelledby="version-title">
+              <h3 id="version-title">Версия приложения</h3>
+              <div class="maintenance-version">
+                <span>Установлена: <strong id="version-current">{{APP_VERSION}}</strong></span>
+                <button type="button" class="button" id="version-check">Проверить версию</button>
+                <span class="maintenance-status" id="version-status" role="status" aria-live="polite"></span>
+              </div>
+              <p class="queue-error" id="version-error" role="alert" hidden></p>
+              <div id="version-result" hidden>
+                <p class="maintenance-result" id="version-summary"></p>
+                <p class="maintenance-note" id="version-meta" hidden></p>
+                <p class="maintenance-note" id="version-link-wrap" hidden><a id="version-link" class="text-button" target="_blank" rel="noopener noreferrer"></a></p>
+                <div id="version-command-wrap" hidden>
+                  <p class="maintenance-note">Обновление выполняется вручную на сервере под root. Перед запуском сделайте резервную копию.</p>
+                  <pre class="maintenance-command" id="version-command"></pre>
+                  <div class="maintenance-actions">
+                    <button type="button" class="button" id="version-copy">Скопировать команду</button>
+                    <span class="maintenance-status" id="version-copy-status" role="status" aria-live="polite"></span>
+                  </div>
+                </div>
+              </div>
+            </section>
+          </div>
         </section>
         <section class="panel cabinet-stats" id="cabinet-stats" aria-labelledby="cabinet-stats-title">
           <div class="panel-heading"><div><h2 id="cabinet-stats-title">Моя статистика</h2></div><span id="cabinet-stats-period" class="queue-interval"></span></div>

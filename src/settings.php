@@ -31,6 +31,42 @@ function cdr_monitoring_path(): string
     return cdr_setting_path('monitoring', dirname(cdr_config_path()) . '/monitoring.php');
 }
 
+const CDR_BACKUP_DEFAULT_DIR = '/var/backups/cdrviewer';
+const CDR_BACKUP_DEFAULT_KEEP = 10;
+
+/** Validate a backup directory setting: absolute local path without traversal or control characters. */
+function cdr_backup_normalize_dir(mixed $value): string
+{
+    $dir = $value === null ? CDR_BACKUP_DEFAULT_DIR : $value;
+    if (!is_string($dir) || $dir === '' || !str_starts_with($dir, '/') || $dir === '/'
+        || preg_match('/[\x00-\x1F\x7F]/', $dir) || str_contains($dir, '\\')
+        || preg_match('~(^|/)\.\.?(/|$)~', $dir) || !preg_match('~^/[A-Za-z0-9._@+/-]+$~D', $dir)) {
+        throw new InvalidArgumentException('Некорректный каталог резервных копий backup_dir');
+    }
+    $dir = preg_replace('~/{2,}~', '/', $dir);
+    $dir = rtrim($dir, '/');
+    return $dir === '' ? CDR_BACKUP_DEFAULT_DIR : $dir;
+}
+
+function cdr_backup_dir(?array $settings = null): string
+{
+    $settings ??= cdr_settings();
+    return cdr_backup_normalize_dir(array_key_exists('backup_dir', $settings) ? $settings['backup_dir'] : null);
+}
+
+function cdr_backup_keep(?array $settings = null): int
+{
+    $settings ??= cdr_settings();
+    if (!array_key_exists('backup_keep', $settings)) {
+        return CDR_BACKUP_DEFAULT_KEEP;
+    }
+    $keep = $settings['backup_keep'];
+    if (!is_int($keep) || $keep < 1 || $keep > 100) {
+        throw new InvalidArgumentException('backup_keep должен быть целым числом от 1 до 100');
+    }
+    return $keep;
+}
+
 /**
  * Extensions and queues shown in CDRViewer. The file is read on every request,
  * so edits apply without restarting anything; a missing file means nothing is monitored.

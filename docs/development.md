@@ -6,7 +6,7 @@
 public/            веб-корень: index.php, api.php, queue.php, cabinet.php, recording.php, comment.php
 public/assets/     app.js, domain.js, styles.css
 resources/         dashboard.html (шаблон интерфейса)
-src/               PHP-логика: CDR, CEL/history, AMI, авторизация, доступ, отделы, шаблоны
+src/               PHP-логика: CDR, CEL/history, AMI, авторизация, доступ, отделы, шаблоны, backup, release
 deploy/            probe.sh, check.php, enable-ami.sh, update.sh, SQL-схемы и справочник
 tests/             Node.js UI/доменные тесты и PHP-тесты
 install.sh         установщик
@@ -38,6 +38,22 @@ Composer, фреймворки и сборка не используются: т
   плоский формат мигрирует при первом сохранении. Запись идёт под `flock`.
 - **Хранилища JSON** (`src/auth.php`) пишутся атомарно через временный файл и
   `rename()`, с общим лимитом 1 МиБ на чтение и запись.
+- **Обслуживание** (`src/maintenance.php`, `src/backup.php`, `src/release.php`):
+  резервная копия собирается из положительного списка `resources/backup-files.txt`,
+  `config.php` и четырёх JSON-хранилищ в приватный снимок; manifest фиксирует
+  размеры и SHA-256 файлов, проверяются gzip и состав tar, а сохранённый архив
+  сверяется с индексом по SHA-256; серверные копии хранятся в `backup_dir` с индексом
+  `.cdrviewer-backups.json` и ограничением `backup_keep`. Проверка версии
+  использует GitHub Releases, затем теги; результат кэшируется на 10 минут.
+  Обновление из веба не запускается — показывается только команда для root.
+  При добавлении файлов дистрибутива обновляйте `resources/backup-files.txt`.
+  `resources/backup-files.txt` должен включать сам себя.
+
+## Релизы и теги
+
+- Стабильный выпуск получает версию `MAJOR.MINOR.PATCH` в `VERSION`, `package.json`, `CHANGELOG.md` и README.
+- После проверок создаётся аннотированный тег `vX.Y.Z` и публикуется (push) в GitHub; при наличии доступа к GitHub API создаётся Release с заметками из `CHANGELOG.md`. Кнопка проверки версии читает Releases/latest, а при их отсутствии — теги.
+- Архив кода для тега GitHub формирует автоматически; команда обновления в интерфейсе использует именно тег, а не ветку `main`.
 
 ## Версии
 

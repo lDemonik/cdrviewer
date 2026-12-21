@@ -9,6 +9,9 @@ require dirname(__DIR__) . '/src/access.php';
 require dirname(__DIR__) . '/src/departments.php';
 require dirname(__DIR__) . '/src/monitor.php';
 require dirname(__DIR__) . '/src/filter_templates.php';
+require_once dirname(__DIR__) . '/src/maintenance.php';
+require_once dirname(__DIR__) . '/src/backup.php';
+require_once dirname(__DIR__) . '/src/release.php';
 
 function cabinet_account(?array $user): array
 {
@@ -182,6 +185,28 @@ try {
     if (!$user['admin']) {
         cdr_json(403, ['error' => 'Доступно только администратору']);
     }
+    if ($action === 'backupList') {
+        cdr_maintenance_throttle('backup_list', $user['login']);
+        cdr_json(200, cdr_backup_list());
+    }
+    if ($action === 'backupCreate') {
+        cdr_maintenance_throttle('backup_create', $user['login']);
+        cdr_json(200, cdr_backup_create());
+    }
+    if ($action === 'backupDownload') {
+        cdr_maintenance_throttle('backup_download', $user['login']);
+        $archive = cdr_backup_temporary();
+        cdr_backup_stream_temporary($archive);
+    }
+    if ($action === 'backupDownloadSaved') {
+        cdr_maintenance_throttle('backup_download', $user['login']);
+        $opened = cdr_backup_open_saved($data['name'] ?? null);
+        cdr_backup_stream_handle($opened['handle'], $opened['name'], $opened['size']);
+    }
+    if ($action === 'checkVersion') {
+        cdr_maintenance_throttle('version_check', $user['login']);
+        cdr_json(200, cdr_release_check());
+    }
     if ($action === 'saveUser') {
         $extensions = cabinet_extensions();
         if ($extensions === null) {
@@ -219,6 +244,11 @@ try {
         cdr_json(200, ['assigned' => true, 'departments' => cdr_departments()]);
     }
     cdr_json(400, ['error' => 'Неизвестное действие']);
+} catch (CdrMaintenanceException $error) {
+    if ($error->retryAfter() !== null) {
+        header('Retry-After: ' . $error->retryAfter());
+    }
+    cdr_json($error->status(), ['error' => $error->getMessage(), 'code' => $error->errorCode()]);
 } catch (DomainException $error) {
     cdr_json(422, ['error' => $error->getMessage()]);
 } catch (Throwable $error) {

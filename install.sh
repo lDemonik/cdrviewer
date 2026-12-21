@@ -20,6 +20,8 @@ APP_DIR=/var/www/cdrviewer
 CONFIG_DIR=/etc/cdrviewer
 CONFIG=$CONFIG_DIR/config.php
 DATA_DIR=/var/lib/cdrviewer
+BACKUP_DIR=/var/backups/cdrviewer
+BACKUP_KEEP=10
 SERVER_NAME=$(hostname -f 2>/dev/null || hostname)
 ALLOW=""
 DB_HOST=127.0.0.1
@@ -50,6 +52,7 @@ MONITOR_SECRET=""
 RECORDINGS=/rec
 RECORDINGS_SET=0
 DATA_DIR_SET=0
+BACKUP_DIR_SET=0
 PORT=80
 PORT_SET=0
 CHECK_ONLY=0
@@ -87,6 +90,7 @@ usage() {
     echo "  --allow=CIDR      разрешить сеть, например 192.0.2.0/24; пусто — без ограничений"
     echo "  --dir=ПУТЬ        каталог кода, по умолчанию /var/www/cdrviewer"
     echo "  --data-dir=ПУТЬ   каталог данных приложения, по умолчанию /var/lib/cdrviewer"
+    echo "  --backup-dir=ПУТЬ каталог серверных резервных копий, по умолчанию /var/backups/cdrviewer"
     echo "  --db-host=ХОСТ    сервер MySQL/MariaDB, по умолчанию 127.0.0.1"
     echo "  --db-port=ПОРТ    порт MySQL/MariaDB, по умолчанию 3306"
     echo "  --db-socket=ПУТЬ  UNIX-сокет MySQL/MariaDB (если задан — вместо host/port)"
@@ -118,6 +122,7 @@ for arg in "$@"; do
         --allow=*) ALLOW=${arg#*=} ;;
         --dir=*) APP_DIR=${arg#*=} ;;
         --data-dir=*) DATA_DIR=${arg#*=}; DATA_DIR_SET=1 ;;
+        --backup-dir=*) BACKUP_DIR=${arg#*=}; BACKUP_DIR_SET=1 ;;
         --db-host=*) DB_HOST=${arg#*=}; DB_HOST_SET=1 ;;
         --db-port=*) DB_PORT=${arg#*=}; DB_PORT_SET=1 ;;
         --db-socket=*) DB_SOCKET=${arg#*=}; DB_SOCKET_SET=1 ;;
@@ -150,8 +155,26 @@ normalize_path() {
     done
     printf '%s' "${result:-/}"
 }
+paths_overlap() {
+    local a=${1%/} b=${2%/}
+    [[ -n $a && -n $b ]] || return 1
+    [[ $a == "$b" || $a == "$b/"* || $b == "$a/"* ]]
+}
+has_symlink_component() {
+    local path=$1 current="" part
+    local -a parts
+    local IFS=/
+    read -ra parts <<< "$path"
+    for part in "${parts[@]}"; do
+        [[ -z $part ]] && continue
+        current+="/$part"
+        [[ -L $current ]] && return 0
+    done
+    return 1
+}
 APP_DIR=$(normalize_path "$APP_DIR")
 DATA_DIR=$(normalize_path "$DATA_DIR")
+BACKUP_DIR=$(normalize_path "$BACKUP_DIR")
 
 if [[ -f /etc/freepbx.conf ]] || command -v fwconsole >/dev/null 2>&1; then
     IS_FREEPBX=1
@@ -282,7 +305,7 @@ detect_asterisk_group() {
 
 load_existing_config() {
     EX_DB_NAME=""; EX_DB_HOST=""; EX_DB_PORT=""; EX_DB_SOCKET=""; EX_DB_USER=""; EX_DB_PASS=""
-    EX_RECORDINGS=""; EX_DATA_DIR=""
+    EX_RECORDINGS=""; EX_DATA_DIR=""; EX_BACKUP_DIR=""; EX_BACKUP_KEEP=""
     EX_AMI_HOST=""; EX_AMI_PORT=""; EX_AMI_USER=""; EX_AMI_SECRET=""
     EX_CONTROL_USER=""; EX_CONTROL_SECRET=""; EX_MONITOR_USER=""; EX_MONITOR_SECRET=""
     EX_HAS_AMI=0
@@ -317,6 +340,8 @@ AMI_DISABLED=0
             "EX_DB_PASS" => (string) ($d["password"] ?? ""),
             "EX_RECORDINGS" => (string) ($c["recordings"] ?? ""),
             "EX_DATA_DIR" => (string) ($c["data_dir"] ?? ""),
+            "EX_BACKUP_DIR" => (string) ($c["backup_dir"] ?? ""),
+            "EX_BACKUP_KEEP" => (string) ($c["backup_keep"] ?? ""),
             "EX_AMI_HOST" => (string) ($a["host"] ?? ""),
             "EX_AMI_PORT" => (string) ($a["port"] ?? ""),
             "EX_AMI_USER" => (string) ($a["username"] ?? ""),
@@ -334,7 +359,7 @@ AMI_DISABLED=0
     }
     while IFS= read -r cfg_line; do
         case $cfg_line in
-            EX_DB_NAME=*|EX_DB_HOST=*|EX_DB_PORT=*|EX_DB_SOCKET=*|EX_DB_USER=*|EX_DB_PASS=*|EX_RECORDINGS=*|EX_DATA_DIR=*|EX_AMI_HOST=*|EX_AMI_PORT=*|EX_AMI_USER=*|EX_AMI_SECRET=*|EX_CONTROL_USER=*|EX_CONTROL_SECRET=*|EX_MONITOR_USER=*|EX_MONITOR_SECRET=*|EX_HAS_AMI=*)
+            EX_DB_NAME=*|EX_DB_HOST=*|EX_DB_PORT=*|EX_DB_SOCKET=*|EX_DB_USER=*|EX_DB_PASS=*|EX_RECORDINGS=*|EX_DATA_DIR=*|EX_BACKUP_DIR=*|EX_BACKUP_KEEP=*|EX_AMI_HOST=*|EX_AMI_PORT=*|EX_AMI_USER=*|EX_AMI_SECRET=*|EX_CONTROL_USER=*|EX_CONTROL_SECRET=*|EX_MONITOR_USER=*|EX_MONITOR_SECRET=*|EX_HAS_AMI=*)
                 eval "$cfg_line" ;;
         esac
     done <<<"$output"
@@ -527,6 +552,10 @@ if [[ $EXISTING_CONFIG == 1 ]]; then
         [[ $DB_PASS_SET == 0 && -n $EX_DB_PASS ]] && DB_PASS=$EX_DB_PASS
         [[ $RECORDINGS_SET == 0 ]] && RECORDINGS=$EX_RECORDINGS
         [[ $DATA_DIR_SET == 0 && -n $EX_DATA_DIR ]] && DATA_DIR=$EX_DATA_DIR
+        [[ $BACKUP_DIR_SET == 0 && -n ${EX_BACKUP_DIR:-} ]] && BACKUP_DIR=$EX_BACKUP_DIR
+        if [[ ${EX_BACKUP_KEEP:-} =~ ^[0-9]+$ && $EX_BACKUP_KEEP -ge 1 && $EX_BACKUP_KEEP -le 100 ]]; then
+            BACKUP_KEEP=$EX_BACKUP_KEEP
+        fi
         [[ $AMI_HOST_SET == 0 && -n $EX_AMI_HOST ]] && AMI_HOST=$EX_AMI_HOST
         [[ $AMI_PORT_SET == 0 && -n $EX_AMI_PORT ]] && AMI_PORT=$EX_AMI_PORT
         [[ $AMI_USER_SET == 0 && -n $EX_AMI_USER ]] && AMI_USER=$EX_AMI_USER
@@ -545,6 +574,9 @@ fi
 if [[ $EXISTING_CONFIG == 1 && -z $EXISTING_CONFIG_ERROR && -n ${EX_DATA_DIR:-} ]]; then
     EX_DATA_DIR=$(normalize_path "$EX_DATA_DIR")
 fi
+if [[ $EXISTING_CONFIG == 1 && -z $EXISTING_CONFIG_ERROR && -n ${EX_BACKUP_DIR:-} ]]; then
+    EX_BACKUP_DIR=$(normalize_path "$EX_BACKUP_DIR")
+fi
 # Older config.php files may have no data_dir. src/auth.php then used <APP_DIR>/data.
 # Keep that existing directory instead of silently switching to /var/lib/cdrviewer.
 if [[ $EXISTING_CONFIG == 1 && -z $EXISTING_CONFIG_ERROR && $DATA_DIR_SET == 0 && -z ${EX_DATA_DIR:-} && -d $APP_DIR/data ]]; then
@@ -552,6 +584,7 @@ if [[ $EXISTING_CONFIG == 1 && -z $EXISTING_CONFIG_ERROR && $DATA_DIR_SET == 0 &
     LEGACY_DATA_DIR=1
 fi
 DATA_DIR=$(normalize_path "$DATA_DIR")
+BACKUP_DIR=$(normalize_path "$BACKUP_DIR")
 BASE_DB_NAME=${DB_NAME:-}
 BASE_DB_USER=${DB_USER:-}
 BASE_DB_PASS=${DB_PASS:-}
@@ -1000,6 +1033,30 @@ fi
 [[ -z $RECORDINGS || $RECORDINGS =~ ^/[A-Za-z0-9._/-]+$ ]] || die "каталог записей должен быть абсолютным путём без пробелов или пустым: $RECORDINGS"
 [[ $APP_DIR =~ ^/[A-Za-z0-9._/-]+$ && $APP_DIR != *"/../"* && $APP_DIR != *"/.." && $APP_DIR != *"/./"* ]] || die "некорректный каталог установки --dir: $APP_DIR"
 [[ $DATA_DIR =~ ^/[A-Za-z0-9._/-]+$ && $DATA_DIR != *"/../"* && $DATA_DIR != *"/.." && $DATA_DIR != *"/./"* ]] || die "некорректный каталог данных: $DATA_DIR"
+[[ $BACKUP_DIR =~ ^/[A-Za-z0-9._@+/-]+$ && $BACKUP_DIR != *"/../"* && $BACKUP_DIR != *"/.." && $BACKUP_DIR != *"/./"* && $BACKUP_DIR != "/" ]] || die "некорректный каталог резервных копий: $BACKUP_DIR"
+[[ $BACKUP_KEEP =~ ^[0-9]+$ && $BACKUP_KEEP -ge 1 && $BACKUP_KEEP -le 100 ]] || die "backup_keep должен быть целым числом от 1 до 100: $BACKUP_KEEP"
+if has_symlink_component "$BACKUP_DIR"; then
+    die "backup_dir не должен содержать символических ссылок: $BACKUP_DIR"
+fi
+RECORDINGS_NORM=$(normalize_path "$RECORDINGS")
+path_real() {
+    if command -v realpath >/dev/null 2>&1; then
+        realpath -m -- "$1" 2>/dev/null || printf '%s' "$1"
+    else
+        printf '%s' "$1"
+    fi
+}
+BACKUP_DIR_REAL=$(path_real "$BACKUP_DIR")
+APP_DIR_REAL=$(path_real "$APP_DIR")
+DATA_DIR_REAL=$(path_real "$DATA_DIR")
+CONFIG_DIR_REAL=$(path_real "$CONFIG_DIR")
+RECORDINGS_REAL=""
+[[ -n $RECORDINGS_NORM ]] && RECORDINGS_REAL=$(path_real "$RECORDINGS_NORM")
+ASTERISK_REAL=$(path_real "/etc/asterisk")
+if paths_overlap "$BACKUP_DIR" "$APP_DIR" || paths_overlap "$BACKUP_DIR" "$DATA_DIR" || paths_overlap "$BACKUP_DIR" "$CONFIG_DIR" || paths_overlap "$BACKUP_DIR" "/etc/asterisk" || { [[ -n $RECORDINGS_NORM ]] && paths_overlap "$BACKUP_DIR" "$RECORDINGS_NORM"; } \
+    || paths_overlap "$BACKUP_DIR_REAL" "$APP_DIR_REAL" || paths_overlap "$BACKUP_DIR_REAL" "$DATA_DIR_REAL" || paths_overlap "$BACKUP_DIR_REAL" "$CONFIG_DIR_REAL" || paths_overlap "$BACKUP_DIR_REAL" "$ASTERISK_REAL" || { [[ -n $RECORDINGS_REAL ]] && paths_overlap "$BACKUP_DIR_REAL" "$RECORDINGS_REAL"; }; then
+    die "backup_dir должен находиться вне каталогов приложения, данных, конфигурации, записей и /etc/asterisk: $BACKUP_DIR"
+fi
 case "$APP_DIR" in
     /|/bin|/boot|/dev|/etc|/home|/lib|/lib64|/opt|/proc|/root|/run|/sbin|/srv|/sys|/tmp|/usr|/usr/*|/var|/var/lib|/var/www)
         die "небезопасный каталог установки --dir=$APP_DIR; укажите отдельный каталог, например /var/www/cdrviewer" ;;
@@ -1061,6 +1118,11 @@ config_differs_from_base() {
         expected_data_dir=""
     fi
     [[ $DATA_DIR == "$expected_data_dir" ]] || return 0
+    local expected_backup_dir=${EX_BACKUP_DIR:-/var/backups/cdrviewer}
+    expected_backup_dir=$(normalize_path "$expected_backup_dir")
+    [[ $BACKUP_DIR == "$expected_backup_dir" ]] || return 0
+    local expected_backup_keep=${EX_BACKUP_KEEP:-10}
+    [[ $BACKUP_KEEP == "$expected_backup_keep" ]] || return 0
     if [[ $AMI_DISABLED == 0 ]]; then
         [[ $AMI_HOST == "${EX_AMI_HOST:-127.0.0.1}" ]] || return 0
         [[ $AMI_PORT == "${EX_AMI_PORT:-5038}" ]] || return 0
@@ -1095,7 +1157,7 @@ fi
 
 config_php() {
     local ami_block=""
-    local e_db_host e_db_socket e_db_name e_db_user e_db_pass e_recordings e_data_dir
+    local e_db_host e_db_socket e_db_name e_db_user e_db_pass e_recordings e_data_dir e_backup_dir
     local e_ami_host e_ami_user e_ami_secret e_control_user e_control_secret e_monitor_user e_monitor_secret
     local show_db_pass=$DB_PASS show_ami_secret=$AMI_SECRET show_control_secret=${CONTROL_SECRET:-} show_monitor_secret=${MONITOR_SECRET:-}
     if [[ $DRY_RUN == 1 ]]; then
@@ -1106,7 +1168,7 @@ config_php() {
     fi
     e_db_host=$(php_escape "$DB_HOST"); e_db_socket=$(php_escape "$DB_SOCKET"); e_db_name=$(php_escape "$DB_NAME")
     e_db_user=$(php_escape "$DB_USER"); e_db_pass=$(php_escape "$show_db_pass")
-    e_recordings=$(php_escape "$RECORDINGS"); e_data_dir=$(php_escape "$DATA_DIR")
+    e_recordings=$(php_escape "$RECORDINGS"); e_data_dir=$(php_escape "$DATA_DIR"); e_backup_dir=$(php_escape "$BACKUP_DIR")
     e_ami_host=$(php_escape "$AMI_HOST"); e_ami_user=$(php_escape "$AMI_USER"); e_ami_secret=$(php_escape "$show_ami_secret")
     e_control_user=$(php_escape "${CONTROL_USER:-}"); e_control_secret=$(php_escape "$show_control_secret")
     e_monitor_user=$(php_escape "${MONITOR_USER:-}"); e_monitor_secret=$(php_escape "$show_monitor_secret")
@@ -1150,6 +1212,8 @@ return [
     ],
     'recordings' => '$e_recordings',
     'data_dir' => '$e_data_dir',
+    'backup_dir' => '$e_backup_dir',
+    'backup_keep' => $BACKUP_KEEP,
 $ami_block
 ];
 PHP
@@ -1390,10 +1454,10 @@ elif install -d -m 755 "$APP_DIR"; then
     else
         tar -C "$APP_SRC" --exclude=./.git --exclude=./data --exclude=./node_modules -cf - . | tar -C "$APP_DIR" -xf -
     fi
-    find "$APP_DIR" \( -path "$APP_DIR/data" -o -path "$DATA_DIR" \) -prune -o -type d -exec chmod 755 {} +
-    find "$APP_DIR" \( -path "$APP_DIR/data" -o -path "$DATA_DIR" \) -prune -o -type f -exec chmod 644 {} +
+    find "$APP_DIR" \( -path "$APP_DIR/data" -o -path "$DATA_DIR" -o -path "$BACKUP_DIR" \) -prune -o -type d -exec chmod 755 {} +
+    find "$APP_DIR" \( -path "$APP_DIR/data" -o -path "$DATA_DIR" -o -path "$BACKUP_DIR" \) -prune -o -type f -exec chmod 644 {} +
     # Existing data files (including .lock files) keep their owners; only the code tree becomes root:root.
-    find "$APP_DIR" \( -path "$APP_DIR/data" -o -path "$DATA_DIR" \) -prune -o -exec chown root:root {} +
+    find "$APP_DIR" \( -path "$APP_DIR/data" -o -path "$DATA_DIR" -o -path "$BACKUP_DIR" \) -prune -o -exec chown -h root:root {} +
     say "  $APP_DIR"
 fi
 
@@ -1406,6 +1470,14 @@ fi
 if [[ ! -d $DATA_DIR ]]; then
     install -d -m 770 -o root -g "$WEB_GROUP" "$DATA_DIR"
     DATA_DIR_CREATED=1
+fi
+if [[ ! -d $BACKUP_DIR ]]; then
+    install -d -m 770 -o root -g "$WEB_GROUP" "$BACKUP_DIR"
+    say "  создан каталог резервных копий $BACKUP_DIR"
+elif [[ -L $BACKUP_DIR ]]; then
+    warn "каталог резервных копий $BACKUP_DIR является символической ссылкой — замените его обычным каталогом"
+else
+    say "  существующий каталог резервных копий $BACKUP_DIR не изменялся"
 fi
 if [[ $REWRITE_CONFIG == 1 ]]; then
     backup_file "$CONFIG"
@@ -1615,6 +1687,8 @@ $(if [[ $EXISTING_CONFIG == 1 && $REWRITE_CONFIG == 0 ]]; then echo "           
                     существующая база; не переименовывается и не меняется
   Данные сайта:     $DATA_DIR
                     кабинеты, отделы, шаблоны; root:$WEB_GROUP, 770
+  Резервные копии:  $BACKUP_DIR
+                    серверные бэкапы файлов проекта; root:$WEB_GROUP, 770
 $(if [[ $LEGACY_DATA_DIR == 1 ]]; then echo "                    прежний каталог сохранён: в старом config.php не было data_dir, данные не мигрировались"; fi)
   Права БД:         $CONFIG_DIR/db-grants.sql
                     НЕ создаёт базу и таблицы; существующая БД не меняется.

@@ -10,6 +10,10 @@ const index = readFileSync(new URL('../public/index.php', import.meta.url), 'utf
 test('application version is stored in VERSION and kept in sync', () => {
   assert.match(version, /^0\.4\.\d+$/);
   assert.equal(pkg.version, version, 'package.json version matches VERSION');
+  const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
+  const changelog = readFileSync(new URL('../CHANGELOG.md', import.meta.url), 'utf8');
+  assert.ok(readme.includes(`Текущая версия — **${version}**`));
+  assert.equal(changelog.match(/^## (\d+\.\d+\.\d+)\b/m)?.[1], version, 'Latest changelog entry matches VERSION');
 });
 
 test('the dashboard shows the injected version instead of a hard-coded one', () => {

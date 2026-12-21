@@ -177,6 +177,7 @@ function cdr_maintenance_throttle(string $action, string $login, ?int $now = nul
     $limits = [
         'backup_create' => ['window' => 600, 'user' => 5, 'globalWindow' => 30, 'global' => 1],
         'backup_download' => ['window' => 60, 'user' => 20],
+        'backup_delete' => ['window' => 60, 'user' => 20],
         'backup_list' => ['window' => 60, 'user' => 30],
         'version_check' => ['window' => 60, 'user' => 10],
     ];
@@ -216,7 +217,7 @@ function cdr_maintenance_throttle(string $action, string $login, ?int $now = nul
         }
         // Prune each action by its own longest window, so backup_list/version_check
         // activity cannot erase active backup_create limits.
-        $windows = ['backup_create' => 600, 'backup_download' => 60, 'backup_list' => 60, 'version_check' => 60];
+        $windows = ['backup_create' => 600, 'backup_download' => 60, 'backup_delete' => 60, 'backup_list' => 60, 'version_check' => 60];
         $events = [];
         foreach ($data as $event) {
             if (!is_array($event) || !is_string($event['action'] ?? null) || !is_string($event['login'] ?? null)
@@ -244,7 +245,7 @@ function cdr_maintenance_throttle(string $action, string $login, ?int $now = nul
         }
         $events[] = ['action' => $action, 'login' => $login, 'time' => $now];
         // Keep only the newest events needed to enforce each per-user limit.
-        $maxKeep = ['backup_create' => 5, 'backup_download' => 20, 'backup_list' => 30, 'version_check' => 10];
+        $maxKeep = ['backup_create' => 5, 'backup_download' => 20, 'backup_delete' => 20, 'backup_list' => 30, 'version_check' => 10];
         $groups = [];
         foreach ($events as $index => $event) {
             $groups[$event['action'] . "\0" . $event['login']][] = $index;

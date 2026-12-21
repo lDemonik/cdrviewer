@@ -1,4 +1,4 @@
-import { DIRECTIONS, QUEUE_STATUS, queueSummary, localDate, periodDates, duration, talkDurationLabel, escapeHtml as e, callResult, chainLabel } from './domain.js?v=20261221-36';
+import { DIRECTIONS, QUEUE_STATUS, queueSummary, localDate, periodDates, duration, talkDurationLabel, escapeHtml as e, callResult, chainLabel } from './domain.js?v=20261221-37';
 
 const $ = id => document.getElementById(id);
 const icon = (name, className = '') => `<svg class="${className}" aria-hidden="true"><use href="#i-${name}"/></svg>`;
@@ -807,6 +807,13 @@ function setView(view) {
   else if (view === 'directory') loadDirectory();
   else if (view === 'locked') { $('calls-panel').hidden = true; }
   else { render(); if (typeof journalLoaded === 'undefined' || !journalLoaded) load(state.searched, true); }
+  if (['calls', 'monitoring', 'analytics', 'directory', 'cabinet'].includes(view)
+    && typeof history !== 'undefined' && typeof history.replaceState === 'function' && typeof location !== 'undefined') {
+    const hash = `#${view}`;
+    if (location.hash !== hash) {
+      try { history.replaceState(null, '', hash); } catch { /* URL updates are optional */ }
+    }
+  }
 }
 function renderChart(data) {
   const from = $('analytics-from').value, to = $('analytics-to').value, daily = from !== to;
@@ -1949,7 +1956,7 @@ function emptyMaintenanceState() {
   return {
     owner: null, csrf: '', generation: emptyMaintenanceState.counter,
     listLoaded: false, listLoading: false, listController: null, listError: '', listPending: false,
-    backups: [], available: false, writable: false, keep: 10,
+    backups: [], available: false, writable: false, keep: 10, backupDir: '',
     backupBusy: false, backupController: null, backupStatus: '', backupError: '',
     versionBusy: false, versionController: null, versionStatus: '', versionError: '', versionResult: null,
   };
@@ -1971,7 +1978,7 @@ function resetMaintenance() {
   abortMaintenanceRequests();
   maintenanceState = emptyMaintenanceState();
   const panel = $('maintenance-admin'); if (panel) panel.hidden = true;
-  for (const id of ['backup-status', 'backup-error', 'backup-retention', 'version-status', 'version-error', 'version-summary', 'version-meta', 'version-copy-status', 'version-command', 'version-link', 'backup-list']) {
+  for (const id of ['backup-status', 'backup-error', 'backup-retention', 'backup-location', 'version-status', 'version-error', 'version-summary', 'version-meta', 'version-copy-status', 'version-command', 'version-link', 'backup-list']) {
     const element = $(id);
     if (!element) continue;
     if (id === 'backup-list') { element.innerHTML = ''; element.hidden = true; }
@@ -2004,12 +2011,18 @@ function renderMaintenanceBackupList() {
   if (!maintenanceState) return;
   const save = $('backup-save'), download = $('backup-download'), refresh = $('backup-refresh');
   const status = $('backup-status'), error = $('backup-error'), retention = $('backup-retention');
+  const location = $('backup-location');
   const list = $('backup-list'), empty = $('backup-empty');
   setMaintenanceText(status, maintenanceState.backupStatus);
   if (error) { setMaintenanceText(error, maintenanceState.backupError); error.hidden = !maintenanceState.backupError; }
   if (save) save.disabled = maintenanceState.backupBusy || !maintenanceState.available || !maintenanceState.writable;
   if (download) download.disabled = maintenanceState.backupBusy;
   if (refresh) refresh.disabled = maintenanceState.listLoading || maintenanceState.backupBusy;
+  if (location) {
+    const text = maintenanceState.backupDir ? `Серверные копии хранятся в: ${maintenanceState.backupDir}` : '';
+    setMaintenanceText(location, text);
+    location.hidden = !text;
+  }
   if (retention) {
     const fallback = !maintenanceState.available || !maintenanceState.writable
       ? 'Каталог серверных резервных копий недоступен. Проверьте backup_dir и права PHP-FPM. Можно скачать новую копию на компьютер.'
@@ -2018,10 +2031,11 @@ function renderMaintenanceBackupList() {
     setMaintenanceText(retention, text);
     retention.hidden = !text;
   }
+  const rowDisabled = maintenanceState.backupBusy ? ' disabled' : '';
   const rows = maintenanceState.backups.filter(item => item && /^cdrviewer-backup-\d{8}-\d{6}\.tar\.gz$/.test(item.name || '')).map(item => {
     const date = new Date(item.createdAt);
     const dateText = Number.isNaN(date.getTime()) ? item.createdAt : date.toLocaleString('ru-RU');
-    return `<tr><td>${e(dateText)}</td><td>${e(item.version || '—')}</td><td>${e(formatBytes(item.size))}</td><td class="admin-actions"><button type="button" class="text-button" data-backup-download="${e(item.name)}">Скачать</button></td></tr>`;
+    return `<tr><td>${e(dateText)}</td><td>${e(item.version || '—')}</td><td>${e(formatBytes(item.size))}</td><td class="admin-actions"><button type="button" class="text-button" data-backup-download="${e(item.name)}"${rowDisabled}>Скачать</button><button type="button" class="text-button danger" data-backup-delete="${e(item.name)}"${rowDisabled}>Удалить</button></td></tr>`;
   }).join('');
   if (list) {
     const html = rows ? `<table class="admin-table"><thead><tr><th>Дата и время</th><th>Версия</th><th>Размер</th><th><span class="sr-only">Действие</span></th></tr></thead><tbody>${rows}</tbody></table>` : '';
@@ -2189,6 +2203,7 @@ async function loadMaintenanceBackups(force = false) {
     maintenanceState.available = data.available;
     maintenanceState.writable = Boolean(data.writable);
     maintenanceState.keep = Number(data.keep) || 10;
+    maintenanceState.backupDir = typeof data.dir === 'string' ? data.dir : '';
     maintenanceState.backups = data.backups;
     maintenanceState.listError = typeof data.warning === 'string' ? data.warning : '';
     maintenanceState.listLoaded = true;
@@ -2286,6 +2301,41 @@ async function downloadBackup(name = null) {
   }
 }
 
+async function deleteBackup(name) {
+  if (!maintenanceState?.owner || maintenanceState.backupBusy) return;
+  if (!/^cdrviewer-backup-\d{8}-\d{6}\.tar\.gz$/.test(name || '')) return;
+  if (!confirm(`Удалить резервную копию ${name}? Восстановить её будет нельзя.`)) return;
+  const owner = maintenanceState.owner, generation = maintenanceState.generation;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 15000);
+  maintenanceState.backupBusy = true;
+  maintenanceState.backupController = controller;
+  maintenanceState.backupStatus = 'Удаляем резервную копию…';
+  maintenanceState.backupError = '';
+  renderMaintenanceBackupList();
+  try {
+    const data = await maintenancePost('backupDelete', { name }, controller.signal);
+    if (maintenanceState.owner !== owner || maintenanceState.generation !== generation) return;
+    if (!data.deleted) throw new Error('Сервер не подтвердил удаление резервной копии');
+    maintenanceState.backupStatus = `Резервная копия удалена: ${data.name || name}`;
+    if (Array.isArray(data.warnings) && data.warnings.length) toast(data.warnings.join(' '));
+    await loadMaintenanceBackups(true);
+  } catch (error) {
+    if (maintenanceState.owner === owner && maintenanceState.generation === generation) {
+      maintenanceState.backupStatus = '';
+      if (error?.name === 'AbortError') maintenanceState.backupError = 'Удаление заняло слишком много времени.';
+      else maintenanceState.backupError = error instanceof TypeError ? 'Сервер недоступен' : (error.message || 'Не удалось удалить резервную копию');
+    }
+  } finally {
+    clearTimeout(timeout);
+    if (maintenanceState?.backupController === controller) {
+      maintenanceState.backupController = null;
+      maintenanceState.backupBusy = false;
+      renderMaintenanceBackupList();
+    }
+  }
+}
+
 async function checkApplicationVersion() {
   if (!maintenanceState?.owner || maintenanceState.versionBusy) return;
   const owner = maintenanceState.owner, generation = maintenanceState.generation;
@@ -2353,6 +2403,8 @@ $('backup-save').onclick = createServerBackup;
 $('backup-download').onclick = () => downloadBackup();
 $('backup-refresh').onclick = () => loadMaintenanceBackups(true);
 $('backup-list').addEventListener('click', event => {
+  const remove = event.target.closest('[data-backup-delete]');
+  if (remove) { deleteBackup(remove.dataset.backupDelete); return; }
   const button = event.target.closest('[data-backup-download]');
   if (button) downloadBackup(button.dataset.backupDownload);
 });
@@ -2379,7 +2431,10 @@ async function boot() {
   if (ok !== true) { setBootState('error'); return; }
   booted = true;
   setBootState('ready');
-  setView(fallbackView());
+  const savedHash = typeof location !== 'undefined' && typeof location.hash === 'string' ? location.hash.replace(/^#/, '') : '';
+  const restored = ['calls', 'monitoring', 'analytics', 'directory', 'cabinet'].includes(savedHash) && currentViewAllowed(savedHash)
+    ? savedHash : fallbackView();
+  setView(restored);
 }
 $('boot-retry').onclick = () => { if (document.body.dataset.boot === 'error') boot(); };
 boot();

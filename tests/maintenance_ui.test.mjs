@@ -7,10 +7,11 @@ import { escapeHtml } from '../public/assets/domain.js';
 const dashboard = readFileSync(new URL('../resources/dashboard.html', import.meta.url), 'utf8');
 const source = readFileSync(new URL('../public/assets/app.js', import.meta.url), 'utf8');
 const archiveName = 'cdrviewer-backup-20261221-141516.tar.gz';
-const backup = { name: archiveName, size: 1536, version: '0.4.4', createdAt: '2026-12-21T14:15:16Z' };
-const list = { available: true, writable: true, backups: [], keep: 7 };
+const backup = { name: archiveName, size: 1536, version: '0.4.5', createdAt: '2026-12-21T14:15:16Z' };
+const list = { available: true, writable: true, backups: [], keep: 7, dir: '/srv/cdr-backups' };
+const populated = { ...list, backups: [backup] };
 const update = {
-  current: '0.4.4', latest: '0.5.0', status: 'update_available', updateAvailable: true,
+  current: '0.4.5', latest: '0.5.0', status: 'update_available', updateAvailable: true,
   command: 'set -eu\nsudo bash /opt/cdrviewer/deploy/update.sh archive /opt/cdrviewer',
   source: 'release', dateSource: 'release', url: 'https://github.com/lDemonik/cdrviewer/releases/tag/v0.5.0',
   publishedAt: '2026-12-21T14:15:16Z', checkedAt: '2026-12-21T14:20:00Z', cached: true,
@@ -49,12 +50,14 @@ function cabinet() {
   const $ = id => elements.get(id);
   const account = { user: { login: 'admin', admin: true }, csrf: 'session-token' };
   const requests = [], replies = [], toasts = [], downloads = [], urls = [], revoked = [], unauthorized = [];
+  const confirmations = [];
   const timers = new Map();
   const context = createContext({
     $, e: escapeHtml, TypeError, AbortController, account, accountSeq: 13,
     cabinetData: account, queueStatusFilter: '', liveFiltered: () => ({ queues: [] }),
     renderProfile: () => '', renderAdmin() {}, renderAccessAdmin() {}, renderDepartmentAdmin() {}, renderCabinetStats() {},
     toast: message => toasts.push(message),
+    confirm(message) { confirmations.push(message); return true; },
     handleUnauthorized: (response, seq) => unauthorized.push([response.status, seq]),
     navigator: {}, window: {},
     document: {
@@ -98,7 +101,26 @@ function cabinet() {
     assert.ok(request.signal instanceof AbortSignal);
     return request.signal;
   }
-  return { $, context, account, requests, replies, toasts, downloads, urls, revoked, unauthorized, timers, fire, post };
+  function clickRow(action, name = archiveName) {
+    const key = action === 'delete' ? 'backupDelete' : 'backupDownload';
+    $('backup-list').onclick({ target: {
+      closest(selector) {
+        return selector === `[data-backup-${action}]` ? { dataset: { [key]: name } } : null;
+      },
+    } });
+  }
+  function checkBusy(busy) {
+    for (const id of ['backup-save', 'backup-refresh', 'backup-download']) assert.equal($(id).disabled, busy, id);
+    const buttons = $('backup-list').innerHTML.match(/<button\b[^>]*>/g) ?? [];
+    assert.equal(buttons.length, 2);
+    for (const action of ['download', 'delete']) {
+      const button = buttons.find(tag => tag.includes(`data-backup-${action}="${archiveName}"`));
+      assert.ok(button, action);
+      assert.equal(/\bdisabled\b/.test(button), busy, action);
+    }
+  }
+  return { $, context, account, requests, replies, toasts, downloads, urls, revoked, unauthorized, timers, fire, post,
+    confirmations, clickRow, checkBusy };
 }
 
 async function admin(payload = list) {
@@ -133,23 +155,26 @@ test('maintenance is hidden inside the cabinet between departments and stats, wi
   for (const id of ['backup-save', 'backup-download', 'backup-refresh', 'version-check', 'version-copy']) {
     assert.match(panel, new RegExp(`<button\\b[^>]*type="button"[^>]*id="${id}"`));
   }
-  for (const id of ['backup-list', 'backup-empty', 'backup-error', 'backup-retention', 'backup-status', 'version-current',
+  for (const id of ['backup-list', 'backup-empty', 'backup-error', 'backup-retention', 'backup-location', 'backup-status', 'version-current',
     'version-status', 'version-error', 'version-result', 'version-summary', 'version-meta', 'version-command-wrap',
     'version-command', 'version-copy-status', 'version-link-wrap', 'version-link']) assert.equal(panel.split(`id="${id}"`).length, 2, id);
   assert.match(panel, /id="version-link-wrap"[^>]*hidden>\s*<a id="version-link"[^>]*target="_blank"[^>]*rel="noopener noreferrer"/);
   assert.match(panel, /id="backup-warning"[^>]*>[^<]*пароли БД и AMI[^<]*хеши пользователей/);
+  assert.match(panel, /id="backup-location"[^>]*hidden/);
   assert.match(panel, /id="version-current">\{\{APP_VERSION\}\}/);
 });
 
 test('guests and operators cannot start maintenance or load admin data', async () => {
-  const { $, context, account, requests } = cabinet();
+  const { $, context, account, requests, confirmations } = cabinet();
   for (const user of [null, { login: 'agent', admin: false }]) {
     account.user = user;
     context.renderMaintenanceAdmin(account);
     assert.equal($('maintenance-admin').hidden, true);
     for (const id of ['backup-refresh', 'backup-save', 'backup-download', 'version-check']) await $(id).onclick();
+    await context.deleteBackup(archiveName);
   }
   assert.equal(requests.length, 0);
+  assert.deepEqual(confirmations, []);
 });
 
 test('cabinet polling coalesces the initial list, never auto-checks versions and preserves results', async () => {
@@ -170,12 +195,13 @@ test('cabinet polling coalesces the initial list, never auto-checks versions and
   assert.match($('backup-retention').textContent, /последние 7 копий/);
   const html = $('backup-list').innerHTML;
   assert.ok(html.includes(`data-backup-download="${archiveName}"`));
-  assert.match(html, /0\.4\.4.*1\.5 КБ/);
+  assert.ok(html.includes(`data-backup-delete="${archiveName}">Удалить</button>`));
+  assert.match(html, /0\.4\.5.*1\.5 КБ/);
   assert.equal($('backup-list').hidden, false);
   replies.push(json(update));
   await $('version-check').onclick();
   const writes = [];
-  for (const [id, key] of [['backup-list', 'innerHTML'], ['version-command', 'textContent'],
+  for (const [id, key] of [['backup-list', 'innerHTML'], ['backup-location', 'textContent'], ['version-command', 'textContent'],
     ['version-link', 'textContent'], ['version-meta', 'textContent'], ['version-summary', 'textContent']]) {
     let value = $(id)[key];
     Object.defineProperty($(id), key, {
@@ -194,6 +220,31 @@ test('cabinet polling coalesces the initial list, never auto-checks versions and
   replies.push(json(list));
   await $('backup-refresh').onclick();
   assert.deepEqual(writes, ['backup-list'], 'A changed list is rendered exactly once');
+});
+
+test('backup location is plain text, remains visible offline and clears on reset or absent paths', async () => {
+  const { $, context, replies } = await admin();
+  const location = $('backup-location');
+  assert.equal(location.textContent, `Серверные копии хранятся в: ${list.dir}`);
+  assert.equal(location.hidden, false);
+  assert.equal(context.stateOfPanel().backupDir, list.dir);
+  for (const dir of [null, '', undefined, 12]) {
+    replies.push(json({ ...list, dir }));
+    await $('backup-refresh').onclick();
+    assert.equal(location.hidden, true);
+    assert.equal(location.textContent, '');
+    assert.equal(context.stateOfPanel().backupDir, '');
+  }
+  replies.push(json({ ...list, available: false, writable: false, dir: `/srv/${xss}`, warning: 'Нет доступа' }));
+  await $('backup-refresh').onclick();
+  assert.equal(location.hidden, false);
+  assert.equal(location.textContent, `Серверные копии хранятся в: /srv/${xss}`);
+  assert.equal(location.innerHTML, '');
+  assert.equal($('backup-save').disabled, true);
+  context.clearCabinetState();
+  assert.equal(location.hidden, true);
+  assert.equal(location.textContent, '');
+  assert.equal(context.stateOfPanel().backupDir, '');
 });
 
 test('list timeout releases the controller and permits a manual retry without polling retries', async () => {
@@ -280,6 +331,7 @@ test('backup names are filtered and untrusted dates, versions, commands and erro
   ] });
   const html = $('backup-list').innerHTML;
   assert.equal(html.match(/data-backup-download=/g).length, 1);
+  assert.equal(html.match(/data-backup-delete=/g).length, 1);
   assert.doesNotMatch(html, /<img|<script|\.\.\//);
   assert.ok(html.includes(escapeHtml(xss)) && html.includes('&lt;script&gt;'));
   replies.push(json({ ...update, latest: xss, command: xss }), json({ error: xss }, 503));
@@ -291,24 +343,184 @@ test('backup names are filtered and untrusted dates, versions, commands and erro
   for (const id of ['version-summary', 'version-command', 'backup-error']) assert.equal($(id).innerHTML, '');
 });
 
+test('delete ignores invalid names and rows without actions, and cancellation sends no POST', async () => {
+  const { $, context, clickRow, requests, timers, checkBusy } = await admin(populated);
+  const prompts = [];
+  context.confirm = message => { prompts.push(message); return false; };
+  const html = $('backup-list').innerHTML;
+  for (const invalid of ['', null, `../${archiveName}`, `${archiveName}.tmp`, xss]) {
+    await context.deleteBackup(invalid);
+  }
+  clickRow('unrelated');
+  assert.deepEqual(prompts, []);
+  clickRow('delete');
+  assert.equal(prompts.length, 1);
+  assert.ok(prompts[0].includes(archiveName));
+  assert.match(prompts[0], /Восстановить.*нельзя/);
+  assert.equal(requests.length, 1);
+  assert.equal(timers.size, 0);
+  assert.equal($('backup-status').textContent, '');
+  assert.equal($('backup-list').innerHTML, html);
+  checkBusy(false);
+});
+
+test('delegated deletion confirms the name, locks all backup controls, warns and refreshes once', async () => {
+  const { $, context, clickRow, checkBusy, confirmations, replies, post, requests, timers, downloads, toasts } = await admin(populated);
+  const warning = 'Файл удалён, но индекс резервных копий не обновлён.';
+  let finishRefresh;
+  replies.push(json({ deleted: true, name: archiveName, warnings: [warning] }),
+    new Promise(resolve => { finishRefresh = resolve; }));
+  checkBusy(false);
+  clickRow('delete');
+  const signal = post(1, 'backupDelete', { name: archiveName });
+  assert.equal(signal, context.stateOfPanel().backupController.signal);
+  assert.equal($('backup-status').textContent, 'Удаляем резервную копию…');
+  checkBusy(true);
+  clickRow('delete');
+  clickRow('download');
+  context.createServerBackup();
+  context.renderCabinet();
+  assert.equal(confirmations.length, 1);
+  assert.ok(confirmations[0].includes(archiveName));
+  await tick();
+  post(2, 'backupList');
+  assert.deepEqual(toasts, [warning]);
+  checkBusy(true);
+  finishRefresh(json(list));
+  await tick();
+  assert.equal(requests.length, 3);
+  assert.deepEqual(downloads, []);
+  assert.equal($('backup-status').textContent, `Резервная копия удалена: ${archiveName}`);
+  assert.equal($('backup-error').hidden, true);
+  assert.equal($('backup-list').innerHTML, '');
+  assert.equal($('backup-empty').hidden, false);
+  assert.equal(context.stateOfPanel().backupController, null);
+  assert.equal(context.stateOfPanel().backupBusy, false);
+  for (const id of ['backup-save', 'backup-refresh', 'backup-download']) assert.equal($(id).disabled, false);
+  assert.equal(timers.size, 0);
+});
+
+test('delete errors preserve the row, release controls and avoid an automatic retry', async () => {
+  const { $, context, replies, checkBusy, requests, unauthorized, timers } = await admin(populated);
+  for (const [reply, message] of [
+    [json({ deleted: false }), /не подтвердил удаление/],
+    [json({ error: xss, code: 'backup_changed' }, 409), /<img src=x/],
+    [json({ error: 'Слишком часто' }, 429), /Слишком часто/],
+    [() => { throw new TypeError('network'); }, /Сервер недоступен/],
+    [json({ error: 'Требуется вход' }, 401), /Требуется вход/],
+  ]) {
+    replies.push(reply);
+    const pending = context.deleteBackup(archiveName);
+    assert.equal($('backup-error').hidden, true);
+    await pending;
+    assert.equal($('backup-status').textContent, '');
+    assert.equal($('backup-error').hidden, false);
+    assert.match($('backup-error').textContent, message);
+    assert.equal($('backup-error').innerHTML, '');
+    checkBusy(false);
+    assert.equal(timers.size, 0);
+  }
+  assert.deepEqual(unauthorized, [[401, 13]]);
+  assert.equal(requests.length, 6);
+});
+
+test('delete timeout aborts after 15 seconds and restores row actions', async () => {
+  const { $, context, replies, checkBusy, post, fire, timers, requests } = await admin(populated);
+  replies.push(signal => new Promise((resolve, reject) => {
+    signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+  }));
+  const pending = context.deleteBackup(archiveName);
+  const signal = post(1, 'backupDelete', { name: archiveName });
+  checkBusy(true);
+  fire(15000);
+  await pending;
+  assert.equal(signal.aborted, true);
+  assert.equal($('backup-status').textContent, '');
+  assert.match($('backup-error').textContent, /Удаление заняло слишком много времени/);
+  assert.equal($('backup-error').hidden, false);
+  assert.equal(requests.length, 2);
+  assert.equal(timers.size, 0);
+  checkBusy(false);
+});
+
+test('a timed-out list still runs the single refresh queued by a successful deletion', async () => {
+  const { $, context, replies, requests, post, fire, timers } = await admin(populated);
+  replies.push(signal => new Promise((resolve, reject) => {
+    signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+  }), json({ deleted: true, name: archiveName, warnings: [] }), json(list));
+  const pending = $('backup-refresh').onclick();
+  const signal = post(1, 'backupList');
+  await context.deleteBackup(archiveName);
+  post(2, 'backupDelete', { name: archiveName });
+  assert.equal(context.stateOfPanel().listPending, true);
+  assert.equal(requests.length, 3);
+  fire(15000);
+  await pending;
+  await tick();
+  assert.equal(signal.aborted, true);
+  post(3, 'backupList');
+  assert.equal(requests.length, 4);
+  assert.equal(context.stateOfPanel().listPending, false);
+  assert.equal(context.stateOfPanel().listError, '');
+  assert.equal($('backup-list').hidden, true);
+  assert.equal($('backup-empty').hidden, false);
+  assert.equal($('backup-refresh').disabled, false);
+  assert.equal(timers.size, 0);
+});
+
+for (const status of [200, 401]) {
+  test(`late backupDelete ${status} cannot refresh, notify or sign out a different owner`, async () => {
+    const { $, context, account, replies, post, requests, timers, toasts } = await admin(populated);
+    runInContext(slice('async function handleUnauthorized(', 'async function refreshTemplatesForAccess('), context);
+    context.loadAccount = async () => 'stale';
+    let respond;
+    replies.push(new Promise(resolve => { respond = resolve; }), json({ ...list, dir: '/srv/second' }));
+    const pending = context.deleteBackup(archiveName);
+    const signal = post(1, 'backupDelete', { name: archiveName });
+    context.accountSeq++;
+    account.user = { login: 'other', admin: true };
+    account.csrf = 'next-session';
+    context.renderCabinet();
+    assert.equal(signal.aborted, true);
+    post(2, 'backupList', {}, 'next-session');
+    respond(status === 200 ? json({ deleted: true, name: archiveName, warnings: ['old warning'] })
+      : json({ error: 'Old session expired' }, 401));
+    await pending;
+    await tick();
+    assert.equal(account.user?.login, 'other');
+    assert.equal(account.csrf, 'next-session');
+    assert.equal(requests.length, 3);
+    assert.deepEqual(toasts, []);
+    assert.equal($('backup-location').textContent, 'Серверные копии хранятся в: /srv/second');
+    assert.equal($('backup-status').textContent, '');
+    assert.equal($('backup-error').hidden, true);
+    assert.equal(timers.size, 0);
+  });
+}
+
 test('creation blocks duplicate operations, reports warnings and refreshes the list on success', async () => {
-  const { $, context, post, requests, replies, timers, toasts } = await admin();
-  replies.push(json({ backup, warnings: ['one', 'two'] }), json({ ...list, backups: [backup] }));
+  const { $, context, post, requests, replies, timers, toasts, checkBusy, confirmations } = await admin(populated);
+  const created = { ...backup, name: 'cdrviewer-backup-20261221-141517.tar.gz' };
+  replies.push(json({ backup: created, warnings: ['one', 'two'] }), json({ ...list, backups: [created, backup] }));
   const creating = $('backup-save').onclick();
   assert.equal(post(1, 'backupCreate'), context.stateOfPanel().backupController.signal);
   assert.match($('backup-status').textContent, /Создаём/);
-  for (const id of ['backup-save', 'backup-refresh', 'backup-download']) assert.equal($(id).disabled, true);
+  checkBusy(true);
   context.createServerBackup();
   context.downloadBackup();
+  context.deleteBackup(archiveName);
   await creating;
+  assert.deepEqual(confirmations, []);
   assert.equal(requests.length, 3);
   post(2, 'backupList');
   assert.deepEqual(toasts, ['one two']);
-  assert.ok($('backup-status').textContent.includes(archiveName));
+  assert.ok($('backup-status').textContent.includes(created.name));
   assert.match($('backup-status').textContent, /1\.5 КБ/);
+  assert.ok($('backup-list').innerHTML.includes(`data-backup-delete="${created.name}"`));
   assert.equal($('backup-empty').hidden, true);
   assert.equal($('backup-error').hidden, true);
   for (const id of ['backup-save', 'backup-refresh', 'backup-download']) assert.equal($(id).disabled, false);
+  assert.doesNotMatch($('backup-list').innerHTML, /\bdisabled\b/);
   assert.equal(timers.size, 0);
 });
 
@@ -357,9 +569,10 @@ for (const [id, action, ms, message] of [
 }
 
 test('new and delegated saved downloads use the response name and release the object URL', async () => {
-  const { $, replies, post, downloads, revoked, urls, fire, timers } = await admin({ ...list, backups: [backup] });
+  const { $, replies, post, downloads, revoked, urls, fire, timers, clickRow, confirmations, checkBusy } = await admin(populated);
   replies.push(gzip('Application/Gzip; charset=binary'), gzip());
   const pending = $('backup-download').onclick();
+  checkBusy(true);
   assert.equal($('backup-save').disabled, true);
   assert.equal($('backup-refresh').disabled, true);
   assert.match($('backup-status').textContent, /Готовим архив/);
@@ -369,10 +582,8 @@ test('new and delegated saved downloads use the response name and release the ob
   assert.deepEqual(revoked, []);
   fire(1000);
   assert.deepEqual(revoked, ['blob:fixture/1']);
-  $('backup-list').onclick({ target: { closest: selector => {
-    assert.equal(selector, '[data-backup-download]');
-    return { dataset: { backupDownload: archiveName } };
-  } } });
+  clickRow('download');
+  assert.deepEqual(confirmations, []);
   post(2, 'backupDownloadSaved', { name: archiveName });
   await tick();
   fire(1000);
@@ -381,6 +592,7 @@ test('new and delegated saved downloads use the response name and release the ob
   assert.deepEqual(revoked, ['blob:fixture/1', 'blob:fixture/2']);
   assert.equal($('backup-status').textContent, `Файл скачан: ${archiveName}`);
   assert.equal($('backup-download').disabled, false);
+  checkBusy(false);
   assert.equal(timers.size, 0);
 });
 
@@ -464,7 +676,7 @@ test('manual version checks render cache metadata and hide the command for non-u
   assert.equal($('version-copy').disabled, false);
   assert.equal($('version-command').textContent, update.command);
   for (const [status, latest, message] of [
-    ['current', '0.4.4', /последняя версия 0\.4\.4/],
+    ['current', '0.4.5', /последняя версия 0\.4\.5/],
     ['ahead', '0.4.3', /новее.*0\.4\.3/],
     ['no_releases', null, /не опубликованы/],
   ]) {

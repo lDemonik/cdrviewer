@@ -203,6 +203,10 @@ try {
         $opened = cdr_backup_open_saved($data['name'] ?? null);
         cdr_backup_stream_handle($opened['handle'], $opened['name'], $opened['size']);
     }
+    if ($action === 'backupDelete') {
+        cdr_maintenance_throttle('backup_delete', $user['login']);
+        cdr_json(200, cdr_backup_delete($data['name'] ?? null));
+    }
     if ($action === 'checkVersion') {
         cdr_maintenance_throttle('version_check', $user['login']);
         cdr_json(200, cdr_release_check());

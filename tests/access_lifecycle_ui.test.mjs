@@ -9,6 +9,7 @@ const styles = readFileSync(new URL('../public/assets/styles.css', import.meta.u
 
 const setViewCode = source.slice(source.indexOf('function setView(view)'), source.indexOf('function renderChart('));
 const bootCode = source.slice(source.indexOf('let bootAttempt = 0;'), source.indexOf("$('boot-retry').onclick"));
+const viewGuards = source.slice(source.indexOf('function sectionProtected('), source.indexOf('async function handleUnauthorized('));
 const accountBlock = source.slice(source.indexOf('function normalizeAccount('), source.indexOf('function sectionProtected('));
 const accountPrelude = `const ACCESS_VIEWS = ['calls', 'monitoring', 'analytics', 'directory'];\n${accountBlock}`;
 const validAccess = access => access && ['calls', 'monitoring', 'analytics', 'directory'].every(section => typeof access[section] === 'boolean');
@@ -71,6 +72,84 @@ test('bootstrap failure shows a retry state and does not open an empty section',
   assert.equal(element('boot-retry').hidden, false);
   assert.match(element('boot-text').textContent, /Не удалось загрузить настройки/);
   assert.deepEqual(loads, []);
+});
+
+function tabContext(hash, overrides = {}) {
+  const changes = [];
+  const location = { hash };
+  const history = { replaceState(...args) { changes.push(args); location.hash = args[2]; } };
+  const ui = setViewContext({
+    location, history, ACCESS_VIEWS: ['calls', 'monitoring', 'analytics', 'directory'], ...overrides,
+  });
+  runInContext(`${viewGuards}\n${setViewCode}\n${bootCode}`, ui.context);
+  return { ...ui, changes };
+}
+
+test('tab navigation replaces the hash once per change and leaves it alone when locked', () => {
+  const { context, changes, body } = tabContext('', { account: { user: { login: 'test' }, access: {} } });
+  const views = ['calls', 'monitoring', 'analytics', 'directory', 'cabinet'];
+  for (const view of views) {
+    context.setView(view);
+    context.setView(view);
+    assert.equal(body.dataset.view, view);
+    assert.equal(context.location.hash, `#${view}`);
+  }
+  context.account.user = null;
+  context.account.access = { calls: true, monitoring: true, analytics: true, directory: true };
+  context.setView('locked');
+  assert.equal(body.dataset.view, 'locked');
+  assert.deepEqual(changes, views.map(view => [null, '', `#${view}`]));
+});
+
+test('navigation still opens the requested tab without working history or location APIs', () => {
+  for (const overrides of [
+    {}, { location: { hash: '#calls' } }, { history: { replaceState: assert.fail } },
+    { location: { hash: '' }, history: {} },
+    { location: { hash: '' }, history: { replaceState() { throw new Error('URL updates blocked'); } } },
+  ]) {
+    const { context, body } = setViewContext(overrides);
+    runInContext(`${setViewCode}\nsetView('directory');`, context);
+    assert.equal(body.dataset.view, 'directory');
+  }
+});
+
+test('boot restores an allowed hash after loading the account without an extra history update', async () => {
+  for (const view of ['calls', 'monitoring', 'analytics', 'directory', 'cabinet']) {
+    const opened = [];
+    const { context, body, changes, loads } = tabContext(`#${view}`, {
+      loadQueue: () => opened.push('monitoring'), loadAnalytics: () => opened.push('analytics'),
+      loadDirectory: () => opened.push('directory'), loadCabinet: () => opened.push('cabinet'),
+      loadAccount: async () => {
+        context.account.user = { login: 'admin' };
+        return true;
+      },
+    });
+    await context.boot();
+    assert.equal(body.dataset.boot, 'ready');
+    assert.equal(body.dataset.view, view);
+    assert.deepEqual(opened, view === 'calls' ? [] : [view]);
+    assert.equal(loads.length, view === 'calls' ? 1 : 0);
+    assert.deepEqual(changes, []);
+  }
+});
+
+test('boot falls back for an invalid hash, protected tab or signed-out cabinet', async () => {
+  for (const hash of ['#unknown', '#locked', '##directory', '#monitoring?x=1', '#cabinet', '#monitoring', '']) {
+    const { context, body, changes, loads } = tabContext(hash, {
+      account: { user: null, access: { calls: true, monitoring: true } },
+      loadQueue: assert.fail, loadCabinet: assert.fail,
+    });
+    await context.boot();
+    assert.equal(body.dataset.view, 'analytics', hash);
+    assert.deepEqual(changes, [[null, '', '#analytics']]);
+    assert.deepEqual(loads, []);
+  }
+  const { context, changes } = tabContext('#cabinet', {
+    account: { user: null, access: { calls: true, monitoring: true, analytics: true, directory: true } },
+  });
+  await context.boot();
+  assert.equal(context.state.view, 'locked');
+  assert.deepEqual(changes, []);
 });
 
 test('the locked view does not offer the journal refresh button', () => {

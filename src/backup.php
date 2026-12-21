@@ -89,16 +89,24 @@ function cdr_backup_write_index(string $dir, array $index): void
 
 function cdr_backup_list(): array
 {
-    $result = ['available' => false, 'writable' => false, 'keep' => CDR_BACKUP_DEFAULT_KEEP, 'backups' => []];
+    $result = ['available' => false, 'writable' => false, 'keep' => CDR_BACKUP_DEFAULT_KEEP, 'backups' => [], 'dir' => null];
     try {
         $result['keep'] = cdr_backup_keep();
     } catch (Throwable $error) {
         $result['warning'] = $error->getMessage();
     }
     try {
-        $dir = cdr_maintenance_validate_backup_dir(cdr_backup_dir());
+        $configured = cdr_backup_dir();
+        $result['dir'] = $configured;
+    } catch (Throwable $error) {
+        $result['warning'] = $error->getMessage();
+        return $result;
+    }
+    try {
+        $dir = cdr_maintenance_validate_backup_dir($configured);
         $result['available'] = true;
         $result['writable'] = true;
+        $result['dir'] = $dir;
     } catch (CdrMaintenanceException $error) {
         $result['warning'] = $error->getMessage();
         return $result;
@@ -512,6 +520,54 @@ function cdr_backup_temporary(): array
             }
             throw $error;
         }
+    });
+}
+
+/** Delete one registered server-side backup after verifying its path, type and hash. */
+function cdr_backup_delete(mixed $name): array
+{
+    if (!cdr_backup_valid_filename($name)) {
+        throw new CdrMaintenanceException('Некорректное имя файла резервной копии.', 422, 'backup_name');
+    }
+    return cdr_maintenance_lock('backup', function () use ($name): array {
+        try {
+            $configured = cdr_backup_dir();
+        } catch (Throwable $error) {
+            throw new CdrMaintenanceException($error->getMessage(), 503, 'backup_config');
+        }
+        $dir = cdr_maintenance_validate_backup_dir($configured);
+        $index = cdr_backup_read_index($dir);
+        $meta = $index['backups'][$name] ?? null;
+        if (!is_array($meta)) {
+            throw new CdrMaintenanceException('Резервная копия не найдена.', 404, 'backup_not_found');
+        }
+        $path = $dir . '/' . $name;
+        if (!file_exists($path) && !is_link($path)) {
+            throw new CdrMaintenanceException('Резервная копия не найдена.', 404, 'backup_not_found');
+        }
+        if (is_link($path) || !is_file($path)) {
+            throw new CdrMaintenanceException('Файл резервной копии изменился — удаление отменено.', 409, 'backup_changed');
+        }
+        $stat = @lstat($path);
+        if (!is_array($stat) || (($stat['mode'] & 0170000) !== 0100000) || $stat['nlink'] > 1
+            || (int) $stat['size'] !== $meta['size']) {
+            throw new CdrMaintenanceException('Файл резервной копии изменился — удаление отменено.', 409, 'backup_changed');
+        }
+        $hash = @hash_file('sha256', $path);
+        if (!is_string($hash) || !hash_equals($meta['sha256'], $hash)) {
+            throw new CdrMaintenanceException('Контрольная сумма резервной копии не совпадает — удаление отменено.', 409, 'backup_changed');
+        }
+        if (!@unlink($path)) {
+            throw new CdrMaintenanceException('Не удалось удалить резервную копию.', 503, 'backup_storage');
+        }
+        unset($index['backups'][$name]);
+        $warnings = [];
+        try {
+            cdr_backup_write_index($dir, $index);
+        } catch (Throwable $error) {
+            $warnings[] = 'Файл удалён, но индекс резервных копий не обновлён.';
+        }
+        return ['deleted' => true, 'name' => $name, 'warnings' => $warnings];
     });
 }
 

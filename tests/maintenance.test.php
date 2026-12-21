@@ -101,7 +101,7 @@ maintenance_fixture(function (string $root, string $app): void {
         'Limit multi-chunk stdout and stderr');
 
     invalid_argument(fn() => cdr_maintenance_throttle('unknown', 'alice'), 'Reject unknown actions');
-    foreach (['backup_download' => 20, 'backup_list' => 30, 'version_check' => 10] as $action => $max) {
+    foreach (['backup_download' => 20, 'backup_delete' => 20, 'backup_list' => 30, 'version_check' => 10] as $action => $max) {
         for ($i = 0; $i < $max; $i++) cdr_maintenance_throttle($action, 'alice', 1000);
         maintenance_error(fn() => cdr_maintenance_throttle($action, 'alice', 1010), 429, 'rate_limited', 50);
         cdr_maintenance_throttle($action, 'bob', 1010);
@@ -134,14 +134,14 @@ maintenance_fixture(function (string $root, string $app): void {
             foreach ([4000, 4030, 4060, 4090, 4120] as $time) {
                 cdr_maintenance_throttle('backup_create', 'alice', $time);
             }
-            // Nine distinct users, each at the allowed limit: 540 events in one minute.
+            // Nine distinct users, each at the allowed limit: 720 events in one minute.
             for ($user = 1; $user <= 9; $user++) {
-                foreach (['backup_list' => 30, 'backup_download' => 20, 'version_check' => 10] as $action => $max) {
+                foreach (['backup_list' => 30, 'backup_download' => 20, 'backup_delete' => 20, 'version_check' => 10] as $action => $max) {
                     for ($i = 0; $i < $max; $i++) cdr_maintenance_throttle($action, "admin$user", 4200);
                 }
             }
             $events = $readEvents();
-            check(count($events) === 545 && count(array_filter($events, fn($e) => $e['action'] === 'backup_create')) === 5,
+            check(count($events) === 725 && count(array_filter($events, fn($e) => $e['action'] === 'backup_create')) === 5,
                 'Keep all five creations and all active short-window events');
             maintenance_error(fn() => cdr_maintenance_throttle('backup_create', 'alice', 4259), 429, 'rate_limited', 341);
             // A create must discard all expired 60-second events, even though its own window is longer.
@@ -158,7 +158,7 @@ maintenance_fixture(function (string $root, string $app): void {
             // JSON whitespace isolates the byte limit from parsing errors and per-user limits.
             $history = throttle_history([['action' => 'backup_list', 'login' => 'alice', 'time' => 999]]);
             file_put_contents($file, str_pad($history, 262145));
-            foreach (['backup_create', 'backup_download', 'backup_list', 'version_check'] as $action) {
+            foreach (['backup_create', 'backup_download', 'backup_delete', 'backup_list', 'version_check'] as $action) {
                 throttle_rejected($action, 'bob', 1000, 429, 'rate_limited', 60);
             }
             file_put_contents($file, str_pad($history, 262144));
@@ -241,7 +241,7 @@ maintenance_fixture(function (string $root, string $app): void {
         },
         'bound each action and login independently without regrouping events' => static function () use ($root): void {
             $file = "$root/data/maintenance-attempts.json";
-            $limits = ['backup_create' => 5, 'backup_download' => 20, 'backup_list' => 30, 'version_check' => 10];
+            $limits = ['backup_create' => 5, 'backup_download' => 20, 'backup_delete' => 20, 'backup_list' => 30, 'version_check' => 10];
             $events = $expected = [];
             // Legacy history has two excess records per pair. Equal timestamps
             // across users and actions must retain their original relative order.
@@ -259,7 +259,7 @@ maintenance_fixture(function (string $root, string $app): void {
             cdr_maintenance_throttle('backup_list', 'carol', 1032);
             $expected[] = ['action' => 'backup_list', 'login' => 'carol', 'time' => 1032];
             $saved = json_decode(file_get_contents($file), true, 16, JSON_THROW_ON_ERROR)['events'];
-            check($saved === $expected, 'Keep exactly the newest 5/20/30/10 per login in the original interleaved order');
+            check($saved === $expected, 'Keep exactly the newest 5/20/20/30/10 per login in the original interleaved order');
             foreach ($limits as $action => $maxKeep) {
                 foreach (['alice', 'bob'] as $login) {
                     $pair = array_filter($saved, fn($e) => $e['action'] === $action && $e['login'] === $login);

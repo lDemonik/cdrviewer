@@ -67,12 +67,27 @@ function request(int $expected, ?string $login, ?array $body, array $headers = [
     check(proc_close($process) === 0 && $errors === '', "Cabinet PHP error: $errors");
     [$json, $status] = explode("\n", $output, 2);
     check($status === (string) $expected, ($body['action'] ?? 'GET') . " expected $expected, got $status: $json");
-    check(!str_contains($json, 'fixture-secret') && !str_contains($json, dirname(cdr_data_dir())), 'No private credentials or paths');
-    return json_decode($json, true, 16, JSON_THROW_ON_ERROR);
+    $result = json_decode($json, true, 16, JSON_THROW_ON_ERROR);
+    $public = $result;
+    if ($login === 'admin' && $expected === 200 && ($body['action'] ?? '') === 'backupList') {
+        check(array_key_exists('dir', $result) && in_array($result['dir'], [null, dirname(cdr_data_dir()) . '/backups'], true),
+            'Only the configured backup directory may appear in an admin list');
+        unset($public['dir']);
+    }
+    if ($login === 'admin' && $expected === 200 && ($body['action'] ?? '') === 'checkVersion') {
+        check($result['command'] === ($result['updateAvailable'] ? cdr_release_update_command($result['tag']) : null),
+            'Only the generated update command may include the application path');
+        unset($public['command']);
+    }
+    check(!str_contains($json, 'fixture-secret')
+        && !str_contains(json_encode($public, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR), dirname(cdr_data_dir())),
+        'No private credentials or other server paths');
+    return $result;
 }
 
 maintenance_fixture(function (string $root, string $app): void {
     require "$app/src/release.php";
+    require "$app/src/backup.php";
     check(sys_get_temp_dir() === "$root/tmp", 'Use only isolated session files');
     $user = ['token' => 'fixture-secret', 'hash' => 'fixture-secret', 'name' => 'Test', 'extension' => ''];
     cdr_json_write('operators', ['users' => ['admin' => $user, 'operator' => $user]]);
@@ -85,8 +100,14 @@ maintenance_fixture(function (string $root, string $app): void {
         check(($account['user']['login'] ?? null) === $login && !array_diff(array_keys($account), ['setupRequired', 'user', 'csrf', 'access']),
             'GET returns account information only');
     }
-    foreach (['backupList', 'backupCreate', 'backupDownload', 'backupDownloadSaved', 'checkVersion'] as $action) {
-        $body = ['action' => $action];
+    $name = 'cdrviewer-backup-20261221-010203.tar.gz';
+    $path = "$root/backups/$name";
+    file_put_contents($path, 'fixture archive');
+    $meta = ['version' => cdr_version(), 'createdAt' => '2026-12-21T01:02:03Z', 'size' => filesize($path),
+        'sha256' => hash_file('sha256', $path)];
+    cdr_backup_write_index("$root/backups", ['formatVersion' => 1, 'backups' => [$name => $meta]]);
+    foreach (['backupList', 'backupCreate', 'backupDownload', 'backupDownloadSaved', 'backupDelete', 'checkVersion'] as $action) {
+        $body = ['action' => $action, 'name' => $name];
         request(403, 'admin', $body, ['HTTP_X_CSRF_TOKEN' => 'wrong']);
         request(403, 'admin', $body, ['HTTP_ORIGIN' => 'https://other.invalid']);
         request(403, 'admin', $body, ['HTTP_X_CDRVIEWER' => '']);
@@ -94,9 +115,20 @@ maintenance_fixture(function (string $root, string $app): void {
         request(401, null, $body);
         request(403, 'operator', $body);
         check(!file_exists("$root/data/maintenance-attempts.json"), "$action guards precede throttling");
+        check(is_file($path) && cdr_backup_read_index("$root/backups")['backups'] === [$name => $meta],
+            'Rejected requests leave the archive and index intact');
     }
+    $badDelete = request(422, 'admin', ['action' => 'backupDelete', 'name' => "../$name"]);
+    check($badDelete['code'] === 'backup_name' && is_file($path), 'Delete rejects traversal before unlinking');
+    $deleted = request(200, 'admin', ['action' => 'backupDelete', 'name' => $name]);
+    clearstatcache();
+    check($deleted === ['deleted' => true, 'name' => $name, 'warnings' => []] && !file_exists($path)
+        && cdr_backup_read_index("$root/backups")['backups'] === [], 'Administrator deletes a registered archive');
+    $again = request(404, 'admin', ['action' => 'backupDelete', 'name' => $name]);
+    check($again['code'] === 'backup_not_found', 'A second deletion reports a missing backup');
     $list = request(200, 'admin', ['action' => 'backupList']);
-    check($list['backups'] === [] && $list['keep'] === 1 && $list['available'] && $list['writable'], 'Admin backup list');
+    check($list['backups'] === [] && $list['keep'] === 1 && $list['available'] && $list['writable']
+        && $list['dir'] === "$root/backups", 'Admin backup list includes the server location');
     $bad = request(422, 'admin', ['action' => 'backupDownloadSaved', 'name' => '../fixture-secret']);
     check($bad['code'] === 'backup_name' && is_string($bad['error']), 'Structured maintenance error');
 
@@ -109,25 +141,30 @@ maintenance_fixture(function (string $root, string $app): void {
         'Version action reads local cache and preserves date provenance');
     cdr_maintenance_throttle('backup_create', 'operator');
     for ($i = 1; $i < 20; $i++) cdr_maintenance_throttle('backup_download', 'admin');
-    foreach (['backupCreate', 'backupDownload', 'backupDownloadSaved'] as $action) {
+    for ($i = 3; $i < 20; $i++) cdr_maintenance_throttle('backup_delete', 'admin');
+    foreach (['backupCreate', 'backupDownload', 'backupDownloadSaved', 'backupDelete'] as $action) {
         $error = request(429, 'admin', ['action' => $action]);
         check($error['code'] === 'rate_limited' && $error['error'] !== '', "$action rate limited before archive access");
     }
     check(str_contains($source, "header('Retry-After: ' . \$error->retryAfter())"), 'Retry-After uses the exception delay');
 
-    $settings = array_replace(cdr_settings(), ['backup_keep' => 101]);
+    $settings = array_replace(cdr_settings(), ['backup_keep' => 101, 'backup_dir' => "$root//backups///"]);
     file_put_contents("$root/config/config.php", '<?php return ' . var_export($settings, true) . ';');
     $invalidKeep = request(200, 'admin', ['action' => 'backupList']);
-    check($invalidKeep['keep'] === 10 && str_contains($invalidKeep['warning'], 'backup_keep'),
+    check($invalidKeep['keep'] === 10 && str_contains($invalidKeep['warning'], 'backup_keep') && $invalidKeep['dir'] === "$root/backups",
         'An invalid retention setting is reported on the next request');
+    rename("$root/backups", "$root/offline");
+    $offline = request(200, 'admin', ['action' => 'backupList']);
+    check(!$offline['available'] && $offline['dir'] === "$root/backups", 'Offline storage reports its normalized configured location');
+    rename("$root/offline", "$root/backups");
 
     unlink("$root/data/maintenance-attempts.json");
     $settings = array_replace(cdr_settings(), ['backup_dir' => '../fixture-secret']);
     file_put_contents("$root/config/config.php", '<?php return ' . var_export($settings, true) . ';');
     $invalidDir = request(200, 'admin', ['action' => 'backupList']);
-    check(!$invalidDir['available'] && !$invalidDir['writable'] && $invalidDir['backups'] === []
+    check(!$invalidDir['available'] && !$invalidDir['writable'] && $invalidDir['backups'] === [] && $invalidDir['dir'] === null
         && str_contains($invalidDir['warning'], 'backup_dir'), 'Invalid directory disables server storage with a safe warning');
-    foreach (['backupCreate', 'backupDownloadSaved'] as $action) {
+    foreach (['backupCreate', 'backupDownloadSaved', 'backupDelete'] as $action) {
         $error = request(503, 'admin', ['action' => $action, 'name' => 'cdrviewer-backup-20261221-010203.tar.gz']);
         check($error['code'] === 'backup_config' && str_contains($error['error'], 'backup_dir'),
             "Invalid backup directory yields a structured error for $action");

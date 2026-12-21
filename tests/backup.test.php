@@ -54,6 +54,7 @@ maintenance_fixture(function (string $root, string $app): void {
         "$foreign\n", "$foreign\0", "$foreign.tmp", 'cdrviewer-backup-20260101-12345.tar.gz', 'other.tar.gz'] as $bad) {
         check(!cdr_backup_valid_filename($bad), 'Reject malformed filename');
         maintenance_error(fn() => cdr_backup_open_saved($bad), 422, 'backup_name');
+        maintenance_error(fn() => cdr_backup_delete($bad), 422, 'backup_name');
     }
     $allowFile = "$app/resources/backup-files.txt";
     $original = file_get_contents($allowFile);
@@ -97,14 +98,17 @@ maintenance_fixture(function (string $root, string $app): void {
     }
     check(cdr_backup_read_index($dir) === ['formatVersion' => 1, 'backups' => []], 'Missing index starts empty');
     $empty = cdr_backup_list();
-    check($empty['available'] && $empty['writable'] && $empty['keep'] === 1 && !$empty['backups'],
+    check($empty['available'] && $empty['writable'] && $empty['keep'] === 1 && !$empty['backups'] && $empty['dir'] === realpath($dir),
         'Ignore unregistered archives');
     maintenance_error(fn() => cdr_backup_open_saved($foreign), 404, 'backup_not_found');
+    maintenance_error(fn() => cdr_backup_delete($foreign), 404, 'backup_not_found');
+    check(file_get_contents("$dir/$foreign") === 'unrelated' && !file_exists($indexPath), 'Do not delete an unregistered archive');
     rename($dir, "$dir.off");
     $offline = cdr_backup_list();
-    check(!$offline['available'] && !$offline['writable'] && !$offline['backups'] && $offline['warning'] !== '',
+    check(!$offline['available'] && !$offline['writable'] && !$offline['backups'] && $offline['warning'] !== '' && $offline['dir'] === $dir,
         'Missing server storage produces a warning');
     maintenance_error(fn() => cdr_backup_create(), 503, 'backup_storage');
+    maintenance_error(fn() => cdr_backup_delete($foreign), 503, 'backup_storage');
     rename("$dir.off", $dir);
 
     // All rejected sources must fail before invoking tar or publishing an index.
@@ -154,22 +158,40 @@ maintenance_fixture(function (string $root, string $app): void {
     } finally {
         fclose($opened['handle']);
     }
+    cdr_maintenance_lock('backup', function () use ($name): void {
+        maintenance_error(fn() => cdr_backup_delete($name), 409, 'maintenance_busy');
+    });
+    chmod($dir, 0755);
+    clearstatcache();
+    maintenance_error(fn() => cdr_backup_delete($name), 503, 'backup_config');
+    chmod($dir, 0700);
+    clearstatcache();
+    check(is_file($path) && cdr_backup_read_index($dir) === $index, 'Busy or unsafe storage blocks deletion');
     link($path, "$root/tmp/extra-link");
     clearstatcache();
     maintenance_error(fn() => cdr_backup_open_saved($name), 409, 'backup_changed');
+    maintenance_error(fn() => cdr_backup_delete($name), 409, 'backup_changed');
+    check(lstat($path)['nlink'] === 2 && cdr_backup_read_index($dir) === $index, 'Delete preserves hardlinked backups');
     unlink("$root/tmp/extra-link");
     rename($path, "$path.saved");
     maintenance_error(fn() => cdr_backup_open_saved($name), 404, 'backup_not_found');
+    maintenance_error(fn() => cdr_backup_delete($name), 404, 'backup_not_found');
+    check(cdr_backup_read_index($dir) === $index, 'Missing file does not erase its registration');
     symlink("$path.saved", $path);
     maintenance_error(fn() => cdr_backup_open_saved($name), 404, 'backup_not_found');
     check(cdr_backup_list()['backups'] === [], 'Hide symlink');
     unlink($path);
     file_put_contents($path, 'changed');
     maintenance_error(fn() => cdr_backup_open_saved($name), 409, 'backup_changed');
+    maintenance_error(fn() => cdr_backup_delete($name), 409, 'backup_changed');
+    check(file_get_contents($path) === 'changed' && cdr_backup_read_index($dir) === $index, 'Delete preserves a resized file');
     check(cdr_backup_list()['backups'] === [], 'Hide wrong size');
     file_put_contents($path, str_repeat('x', $saved['size']));
     clearstatcache();
     maintenance_error(fn() => cdr_backup_open_saved($name), 409, 'backup_changed');
+    maintenance_error(fn() => cdr_backup_delete($name), 409, 'backup_changed');
+    check(file_get_contents($path) === str_repeat('x', $saved['size']) && cdr_backup_read_index($dir) === $index,
+        'Delete preserves a same-size file with a different SHA-256');
     rename("$path.saved", $path);
 
     $extra = ['config/db-grants.sql', 'config/manager_cdrviewer.conf', 'config/asterisk-recording.conf',
@@ -255,6 +277,33 @@ maintenance_fixture(function (string $root, string $app): void {
     check(!glob("$dir/.cdrviewer-backup-*.tmp") && !glob("$dir/.cdrviewer-index-*")
         && !glob("$root/data/.cdrviewer-backup-work-*"), 'No temporary files left after publication');
 
+    $deleted = cdr_backup_delete($another);
+    check($deleted === ['deleted' => true, 'name' => $another, 'warnings' => []] && !file_exists("$dir/$another"),
+        'Delete a verified archive');
+    check(cdr_backup_read_index($dir)['backups'] === $updated && (fileperms($indexPath) & 0777) === 0600
+        && hash_file('sha256', "$dir/$new") === $updated[$new]['sha256'] && file_get_contents("$dir/$foreign") === 'unrelated',
+        'Only the requested registration and file are removed, and the index stays private');
+    maintenance_error(fn() => cdr_backup_delete($another), 404, 'backup_not_found');
+
+    // Simulate an atomic index replacement failure in a child, even when running as root.
+    copy("$dir/$new", "$dir/$another");
+    cdr_backup_write_index($dir, $before);
+    $failedWrite = cdr_maintenance_run([PHP_BINARY, '-d', 'disable_functions=rename', '-r', <<<'PHP'
+        function rename($from, $to) { return false; }
+        putenv("CDRVIEWER_CONFIG=$argv[1]/config/config.php");
+        putenv("CDRVIEWER_DATA_DIR=$argv[1]/data");
+        require "$argv[1]/app/src/backup.php";
+        echo json_encode(cdr_backup_delete($argv[2]), JSON_THROW_ON_ERROR);
+        PHP,
+        $root, $another]);
+    clearstatcache();
+    check($failedWrite['exit'] === 0 && $failedWrite['stderr'] === '', 'Simulate index write failure: ' . $failedWrite['stderr']);
+    $partial = json_decode($failedWrite['stdout'], true, 16, JSON_THROW_ON_ERROR);
+    check($partial['deleted'] === true && $partial['name'] === $another && count($partial['warnings']) === 1
+        && str_contains($partial['warnings'][0], 'индекс') && !str_contains($partial['warnings'][0], $root)
+        && !file_exists("$dir/$another") && cdr_backup_read_index($dir) === $before && !glob("$dir/.cdrviewer-index-*"),
+        'Report index failure after unlink, preserving the old index without temporary files');
+
     $badHash = array_replace($meta, ['sha256' => 'fixture-secret']);
     foreach (['{broken', '{"formatVersion":2,"backups":[]}', json_encode(['formatVersion' => 1, 'backups' => [$new => $badHash]]),
         json_encode(['formatVersion' => 1, 'backups' => ["../$new" => $meta]])] as $broken) {
@@ -262,12 +311,33 @@ maintenance_fixture(function (string $root, string $app): void {
         maintenance_error(fn() => cdr_backup_read_index($dir), 503, 'backup_index');
         maintenance_error(fn() => cdr_backup_create(), 503, 'backup_index');
         maintenance_error(fn() => cdr_backup_open_saved($new), 503, 'backup_index');
+        maintenance_error(fn() => cdr_backup_delete($new), 503, 'backup_index');
         $list = cdr_backup_list();
-        check($list['available'] && !$list['writable'] && !$list['backups'] && !empty($list['warning'])
+        check($list['available'] && !$list['writable'] && !$list['backups'] && !empty($list['warning']) && $list['dir'] === $dir
             && !str_contains($list['warning'], 'fixture-secret') && file_get_contents($indexPath) === $broken
             && is_file("$dir/$new"), 'Damaged index stops automatic management');
     }
     unlink($indexPath);
     symlink("$root/data/operators.json", $indexPath);
     maintenance_error(fn() => cdr_backup_read_index($dir), 503, 'backup_index');
+    maintenance_error(fn() => cdr_backup_delete($new), 503, 'backup_index');
+    unlink($indexPath);
+    cdr_backup_write_index($dir, $before);
+
+    // Both replacements are conflicts; check their effects before comparing the error codes.
+    mkdir("$dir/$another");
+    $errors = [];
+    foreach (['symlink' => $linked, 'directory' => $another] as $kind => $entry) {
+        try {
+            cdr_backup_delete($entry);
+            throw new RuntimeException("Unexpected deletion of $kind");
+        } catch (CdrMaintenanceException $error) {
+            $errors[$kind] = [$error->status(), $error->errorCode()];
+        }
+        check(is_link("$dir/$linked") && readlink("$dir/$linked") === "$dir/$foreign"
+            && file_get_contents("$dir/$foreign") === 'unrelated' && is_dir("$dir/$another")
+            && cdr_backup_read_index($dir) === $before, "Reject $kind without changing the path, target or index");
+    }
+    check($errors === ['symlink' => [409, 'backup_changed'], 'directory' => [409, 'backup_changed']],
+        check_count() . ' checks passed; expected 409/backup_changed for replaced files, got ' . json_encode($errors));
 }, true);

@@ -16,7 +16,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: release
   cancel-in-progress: false
 
 jobs:
@@ -73,11 +73,20 @@ jobs:
               found { print }
             ' CHANGELOG.md > "$notes"
 
-            if [[ ! -s "$notes" ]]; then
-              echo "No CHANGELOG section for $version; using generated notes"
-              gh release create "$tag" --verify-tag --title "CDRViewer $version" --generate-notes
+            args=(--verify-tag --title "CDRViewer $version")
+            if [[ -s "$notes" ]]; then
+              args+=(--notes-file "$notes")
             else
-              gh release create "$tag" --verify-tag --title "CDRViewer $version" --notes-file "$notes"
+              echo "No CHANGELOG section for $version; using generated notes"
+              args+=(--generate-notes)
+            fi
+            if ! gh release create "$tag" "${args[@]}"; then
+              if ! gh release view "$tag" >/dev/null 2>&1; then
+                rm -f "$notes"
+                echo "Failed to create release $tag" >&2
+                exit 1
+              fi
+              echo "Release $tag already created by another run"
             fi
             rm -f "$notes"
             echo "Released $tag"

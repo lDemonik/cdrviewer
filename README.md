@@ -32,7 +32,7 @@
 | **Адресная книга** | **Доступ к разделам** |
 | ![Адресная книга](docs/screenshots/directory.png) | ![Доступ к разделам](docs/screenshots/access-panel.png) |
 
-Вход в личный кабинет: [docs/screenshots/login.png](docs/screenshots/login.png).
+![Вход в личный кабинет](docs/screenshots/login.png)
 
 ## Требования и совместимость
 

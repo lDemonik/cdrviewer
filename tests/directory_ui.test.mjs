@@ -102,7 +102,7 @@ test('only signed-in users with a valid string extension see callback actions', 
   const html = content.innerHTML;
   assert.deepEqual([...html.matchAll(/data-call-extension="([^"]*)"/g)].map(match => match[1]), ['1000', '01', '00100', '101']);
   assert.doesNotMatch(html, /data-monitor|data-assign-card| disabled|aria-busy|12" autofocus/);
-  assert.equal(html.match(/<\/strong><div class="queue-member-actions directory-card-actions">/g).length, 4);
+  assert.equal(html.match(/<\/span><div class="queue-member-actions directory-card-actions">/g).length, 4);
   for (const number of ['1000', '01', '00100', '101']) {
     const tag = html.match(new RegExp(`<button\\b[^>]*data-call-extension="${number}"[^>]*>.*?</button>`))?.[0];
     assert.ok(tag?.includes('type="button"') && tag.includes('class="monitor-button"'));
@@ -165,12 +165,7 @@ function callDirectory(admin = false) {
   function checkButtons(numbers, busy = false) {
     const tags = body.innerHTML.match(/<button\b[^>]*>/g) ?? [];
     assert.deepEqual(tags.map(tag => tag.match(/data-call-extension="(\d+)"/)?.[1]), numbers);
-    const cards = [...body.innerHTML.matchAll(/<article\b[^>]*class="([^"]*)"[^>]*>([\s\S]*?)<\/article>/g)];
-    assert.equal(cards.length, (body.innerHTML.match(/<article\b/g) ?? []).length);
-    for (const [, classes, card] of cards) {
-      assert.equal(classes.split(/\s+/).includes('directory-card-callable'), /<button\b[^>]*data-call-extension=/.test(card),
-        'Reserve space exactly on cards with a call button, including pending calls');
-    }
+    assert.doesNotMatch(body.innerHTML, /\bdirectory-card-(?:name-row|callable)\b/);
     for (const tag of tags) {
       assert.equal(/\bdisabled\b/.test(tag), busy);
       assert.equal(tag.includes('aria-busy="true"'), busy);
@@ -179,37 +174,49 @@ function callDirectory(admin = false) {
   return { $, context, body, account, requests, prompts, toasts, button, start, checkButtons };
 }
 
-test('the call button remains inside the name row in the card markup', () => {
+test('the call action is the last child of the info grid after name, extension and department', () => {
   for (const admin of [false, true]) {
     const { context, body, checkButtons } = callDirectory(admin);
     context.directoryFilter = 'Carol';
+    const target = context.directoryExtensions.find(member => member.extension === '030');
+    target.dialable = false;
+    context.refreshDirectoryView();
+    checkButtons([]);
+    const original = body.innerHTML;
+    const info = '<div class="directory-card-info"><strong class="directory-card-name">Carol</strong>'
+      + '<span class="directory-card-ext">030</span>';
+    assert.match(original, /^<article class="directory-card directory-card-offline"[^>]*><span class="directory-avatar">/);
+    assert.ok(original.includes(`</span>${info}`));
+    const department = original.split(info)[1];
+    if (admin) {
+      assert.match(department, /^<select class="directory-card-department" data-assign-card="030"[^>]*>(?:<option\b[^>]*>[^<]*<\/option>)+<\/select><\/div><\/article>$/);
+    } else {
+      assert.equal(department, '<span class="directory-card-department-readonly" title="Отдел">Без отдела</span></div></article>');
+    }
+
+    target.dialable = true;
     context.refreshDirectoryView();
     checkButtons(['030']);
-    const html = body.innerHTML;
-    assert.ok(html.includes('<div class="directory-card-info"><div class="directory-card-name-row">'
-      + '<strong class="directory-card-name">Carol</strong>'
-      + '<div class="queue-member-actions directory-card-actions"><button '));
-    assert.ok(html.includes('</button></div></div><span class="directory-card-ext">030</span>'));
-    assert.doesNotMatch(html, /<\/div>\s*<div class="queue-member-actions directory-card-actions">/);
+    const action = /<div class="queue-member-actions directory-card-actions"><button\b[^>]*data-call-extension="030"[^>]*>.*?<\/button><\/div>(?=<\/div><\/article>$)/;
+    assert.match(body.innerHTML, action);
+    assert.equal(body.innerHTML.replace(action, ''), original, 'The rest of the card is identical with or without the button');
   }
 });
 
-test('the call button is centered on the 16px name row without increasing its height', () => {
-  assert.match(styles, /:root\{[^}]*--space-4:16px;/);
-  assert.match(styles, /:root\{[^}]*--space-2:8px;/);
-  // The info grid anchors the button; the intervening name row stays unpositioned.
-  assert.match(styles, /\.directory-card-info\{position:relative;[^}]*flex:1;display:grid;/);
-  assert.match(styles, /\.directory-card-name-row\{display:flex;align-items:center;gap:var\(--space-2\);min-width:0;height:var\(--space-4\);line-height:var\(--space-4\)\}/);
-  assert.match(styles, /\.directory-card-name-row \.directory-card-name\{flex:1;min-width:0\}/);
-  assert.match(styles, /\.directory-card-name-row \.directory-card-actions\{position:absolute;right:0;top:var\(--space-2\);transform:translateY\(-50%\);margin:0;z-index:1\}/);
+test('the second grid column centers the call action across the name and extension only', () => {
+  assert.match(styles, /\.directory-card-info\{position:relative;min-width:0;flex:1;display:grid;grid-template-columns:minmax\(0,1fr\) auto;column-gap:var\(--space-2\);gap:2px var\(--space-2\)\}/);
+  const firstColumn = ['name', 'ext', 'department', 'department-readonly']
+    .map(part => `.directory-card-info>.directory-card-${part}`).join(',');
+  assert.ok(styles.includes(`${firstColumn}{grid-column:1;min-width:0}`));
+  assert.match(styles, /\.directory-card-info>\.directory-card-actions\{grid-column:2;grid-row:1 \/ span 2;align-self:center;justify-self:end\}/);
   assert.match(styles, /\.directory-card \.directory-card-actions\{[^}]*margin:0;flex-shrink:0/);
-  assert.doesNotMatch(styles, /\.directory-card(?:-name-row)?\s*\{[^}]*position\s*:\s*relative\b/);
 });
 
-test('callable cards reserve horizontal space only, leaving card and row heights unchanged', () => {
-  const padding = '.directory-card-callable .directory-card-info{padding-right:calc(var(--space-5) + var(--space-2))}';
-  assert.deepEqual(styles.match(/\.directory-card-callable\b[^{}]*\{[^}]*\}/g), [padding]);
-  assert.doesNotMatch(styles.replace(padding, ''), /\.directory-card-info\s*\{[^}]*\bpadding(?:-right)?\s*:/);
+test('directory rows size to their content without absolute positioning or reserved button padding', () => {
+  assert.doesNotMatch(styles, /\.directory-card-(?:name-row|callable)\b/);
+  assert.doesNotMatch(styles, /\.directory-card-info\s*\{[^}]*(?:grid-template-rows|grid-auto-rows|padding-right)\s*:/);
+  assert.doesNotMatch(styles, /\.directory-card-(?:info|name|ext|actions)\s*\{[^}]*\b(?:height|block-size)\s*:/);
+  assert.doesNotMatch(styles, /\.(?:directory-card-actions|queue-member-actions|monitor-button)\s*\{[^}]*(?:position\s*:\s*(?:absolute|fixed)\b|transform\s*:\s*translate)/);
 });
 
 test('a directory refresh removes the call button when a target becomes unavailable for callbacks', () => {

@@ -7,6 +7,14 @@ const dashboard = readFileSync(new URL('../resources/dashboard.html', import.met
 const source = readFileSync(new URL('../public/assets/app.js', import.meta.url), 'utf8');
 const styles = readFileSync(new URL('../public/assets/styles.css', import.meta.url), 'utf8');
 
+test('analytics period presets follow the journal order', () => {
+  const form = dashboard.match(/<form id="analytics-dates"[^>]*>[\s\S]*?<\/form>/)?.[0];
+  assert.ok(form);
+  assert.deepEqual([...form.matchAll(/data-period="([^"]+)"/g)].map(match => match[1]),
+    ['yesterday', 'today', 'week', 'month']);
+  assert.ok(source.includes("setAnalyticsPeriod('today');"));
+});
+
 test('analytics keeps only the report essentials', () => {
   const ids = ['quality-title', 'missed-without', 'callback-average', 'queue-average', 'queue-sla',
     'queue-abandoned', 'queue-max', 'missed-numbers-button', 'missed-numbers-dialog'];

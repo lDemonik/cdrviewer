@@ -1,73 +1,11 @@
 <?php
 declare(strict_types=1);
 require __DIR__ . '/fixtures/maintenance.php';
-
-// CLI has no request body. Supply just php://input to the unmodified endpoint
-// in a fresh process, with a real PHP session in the private fixture directory.
-final class CabinetInput
-{
-    public $context;
-    public static string $body;
-    private int $offset = 0;
-
-    public function stream_open(string $path, string $mode, int $options, &$opened): bool
-    {
-        return $path === 'php://input';
-    }
-
-    public function stream_read(int $length): string
-    {
-        $chunk = substr(self::$body, $this->offset, $length);
-        $this->offset += strlen($chunk);
-        return $chunk;
-    }
-
-    public function stream_eof(): bool
-    {
-        return $this->offset >= strlen(self::$body);
-    }
-
-    public function stream_stat(): array
-    {
-        return [];
-    }
-}
-
-if (($argv[1] ?? '') === 'request') {
-    [$login, $body, $headers] = json_decode($argv[2], true, 16, JSON_THROW_ON_ERROR);
-    session_name('cdrviewer_session');
-    session_start();
-    $_SESSION = ['login' => $login, 'token' => 'fixture-secret', 'csrf' => 'test-csrf', 'seen' => time()];
-    $_COOKIE[session_name()] = session_id();
-    session_write_close();
-    $_SERVER = $headers + [
-        'REQUEST_METHOD' => $body === null ? 'GET' : 'POST',
-        'HTTP_HOST' => 'cabinet.invalid', 'HTTP_ORIGIN' => 'https://cabinet.invalid', 'HTTPS' => 'on',
-        'CONTENT_TYPE' => 'application/json', 'HTTP_X_CDRVIEWER' => '1', 'HTTP_X_CSRF_TOKEN' => 'test-csrf',
-    ];
-    CabinetInput::$body = json_encode($body, JSON_THROW_ON_ERROR);
-    stream_wrapper_unregister('php');
-    stream_wrapper_register('php', CabinetInput::class);
-    register_shutdown_function(static function (): void {
-        echo "\n", http_response_code();
-    });
-    require getcwd() . '/public/cabinet.php';
-}
+require __DIR__ . '/fixtures/cabinet.php';
 
 function request(int $expected, ?string $login, ?array $body, array $headers = []): array
 {
-    $args = [PHP_BINARY, '-d', 'session.save_path=' . sys_get_temp_dir(), '-d', 'allow_url_fopen=0',
-        '-d', 'disable_functions=proc_open,stream_socket_client,fsockopen,pfsockopen,exec,shell_exec,curl_exec',
-        __FILE__, 'request', json_encode([$login, $body, $headers], JSON_THROW_ON_ERROR)];
-    $process = proc_open($args, [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, dirname(cdr_data_dir()) . '/app');
-    $output = stream_get_contents($pipes[1]);
-    $errors = stream_get_contents($pipes[2]);
-    fclose($pipes[1]);
-    fclose($pipes[2]);
-    check(proc_close($process) === 0 && $errors === '', "Cabinet PHP error: $errors");
-    [$json, $status] = explode("\n", $output, 2);
-    check($status === (string) $expected, ($body['action'] ?? 'GET') . " expected $expected, got $status: $json");
-    $result = json_decode($json, true, 16, JSON_THROW_ON_ERROR);
+    $result = cabinet_request($expected, $login, $body, $headers);
     $public = $result;
     if ($login === 'admin' && $expected === 200 && ($body['action'] ?? '') === 'backupList') {
         check(array_key_exists('dir', $result) && in_array($result['dir'], [null, dirname(cdr_data_dir()) . '/backups'], true),
@@ -79,9 +17,8 @@ function request(int $expected, ?string $login, ?array $body, array $headers = [
             'Only the generated update command may include the application path');
         unset($public['command']);
     }
-    check(!str_contains($json, 'fixture-secret')
-        && !str_contains(json_encode($public, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR), dirname(cdr_data_dir())),
-        'No private credentials or other server paths');
+    check(!str_contains(json_encode($public, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR), dirname(cdr_data_dir())),
+        'No other server paths');
     return $result;
 }
 
@@ -146,7 +83,6 @@ maintenance_fixture(function (string $root, string $app): void {
         $error = request(429, 'admin', ['action' => $action]);
         check($error['code'] === 'rate_limited' && $error['error'] !== '', "$action rate limited before archive access");
     }
-    check(str_contains($source, "header('Retry-After: ' . \$error->retryAfter())"), 'Retry-After uses the exception delay');
 
     $settings = array_replace(cdr_settings(), ['backup_keep' => 101, 'backup_dir' => "$root//backups///"]);
     file_put_contents("$root/config/config.php", '<?php return ' . var_export($settings, true) . ';');

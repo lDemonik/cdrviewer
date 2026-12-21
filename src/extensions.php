@@ -102,7 +102,8 @@ function cdr_extensions_merge(array $base, array $incoming): array
 /** All PJSIP endpoints and queue members discovered through AMI. */
 function cdr_ami_discover($socket, float $deadline): array
 {
-    $extensions = cdr_ami_pjsip_endpoints($socket, $deadline);
+    $pjsipExtensions = cdr_ami_pjsip_endpoints($socket, $deadline);
+    $extensions = $pjsipExtensions;
     if ($extensions) {
         foreach (cdr_ami_endpoint_names($socket, $extensions, $deadline) as $extension => $name) {
             if (isset($extensions[$extension])) {
@@ -133,9 +134,20 @@ function cdr_ami_discover($socket, float $deadline): array
         $extensions = array_slice($extensions, 0, 500, true);
     }
     ksort($extensions, SORT_NATURAL);
+    // Only real PJSIP endpoints are safe click-to-call targets; queue-only SIP/IAX2
+    // members are still visible in the address book but cannot be originated directly.
+    $callbackExtensions = [];
+    foreach ($pjsipExtensions as $extension => $item) {
+        $extension = (string) $extension;
+        if (isset($extensions[$extension])) {
+            $callbackExtensions[] = $extension;
+        }
+    }
+    usort($callbackExtensions, 'strnatcmp');
     return [
         'queues' => $queues,
         'extensions' => $extensions,
+        'callbackExtensions' => $callbackExtensions,
         'updatedAt' => gmdate('Y-m-d\TH:i:s\Z'),
     ];
 }
@@ -209,12 +221,13 @@ function cdr_extensions_snapshot(): array
         $extensions = $discovery['extensions'];
         if (!$extensions) {
             cdr_ami_write($socket, ['Action' => 'Logoff']);
-            return ['extensions' => [], 'updatedAt' => $discovery['updatedAt'], 'stale' => false];
+            return ['extensions' => [], 'callbackExtensions' => [], 'updatedAt' => $discovery['updatedAt'], 'stale' => false];
         }
         $devices = cdr_ami_device_states($socket, $extensions, $deadline);
         $channels = cdr_ami_list($socket, ['Action' => 'CoreShowChannels'], $deadline);
         cdr_ami_write($socket, ['Action' => 'Logoff']);
         return ['extensions' => cdr_extension_states($extensions, $devices, $channels),
+            'callbackExtensions' => $discovery['callbackExtensions'] ?? [],
             'updatedAt' => $discovery['updatedAt'], 'stale' => false];
     } finally {
         fclose($socket);

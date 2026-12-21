@@ -34,14 +34,17 @@ function cdr_user_can_monitor(?array $user): bool
 
 function cdr_locked(string $name, callable $work): mixed
 {
-    $lock = fopen(cdr_data_dir() . "/.$name.lock", 'c');
-    if ($lock === false || !flock($lock, LOCK_EX)) {
+    $lock = @fopen(cdr_data_dir() . "/.$name.lock", 'c');
+    if ($lock === false || !@flock($lock, LOCK_EX)) {
+        if (is_resource($lock)) {
+            fclose($lock);
+        }
         throw new RuntimeException('Data store is unavailable');
     }
     try {
         return $work();
     } finally {
-        flock($lock, LOCK_UN);
+        @flock($lock, LOCK_UN);
         fclose($lock);
     }
 }

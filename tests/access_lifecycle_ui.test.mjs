@@ -45,6 +45,22 @@ function setViewContext(overrides = {}) {
   return { context, elements, element, loads, body };
 }
 
+test('opening the directory refreshes cached card actions for the current account before fetching', () => {
+  const steps = [];
+  const { context } = setViewContext({
+    directoryExtensions: [],
+    refreshDirectoryView: () => steps.push('render'),
+    loadDirectory: () => steps.push('load'),
+  });
+  runInContext(setViewCode, context);
+  context.setView('directory');
+  assert.deepEqual(steps, ['load']);
+  context.setView('calls');
+  context.directoryExtensions.push({ extension: '1001' });
+  context.setView('directory');
+  assert.deepEqual(steps, ['load', 'render', 'load']);
+});
+
 test('bootstrap loads the journal after applying access settings instead of rendering an empty page', async () => {
   assert.match(dashboard, /<body data-view="calls" data-boot="pending">/);
   assert.match(dashboard, /id="boot-state"[\s\S]*id="boot-text"[\s\S]*id="boot-retry"/);

@@ -8,6 +8,7 @@ require dirname(__DIR__) . '/src/auth.php';
 require dirname(__DIR__) . '/src/access.php';
 require dirname(__DIR__) . '/src/departments.php';
 require dirname(__DIR__) . '/src/monitor.php';
+require_once dirname(__DIR__) . '/src/callback.php';
 require dirname(__DIR__) . '/src/filter_templates.php';
 require_once dirname(__DIR__) . '/src/maintenance.php';
 require_once dirname(__DIR__) . '/src/backup.php';
@@ -178,6 +179,12 @@ try {
         $started = cdr_monitor_start($user, (string) ($data['extension'] ?? ''), (string) ($data['mode'] ?? ''));
         cdr_json(200, $started);
     }
+    if ($action === 'callExtension') {
+        if (array_diff(array_keys($data), ['action', 'extension'])) {
+            cdr_json(400, ['error' => 'Некорректные параметры вызова']);
+        }
+        cdr_json(202, cdr_callback_start($user, $data['extension'] ?? null));
+    }
     if ($action === 'deleteFilterTemplate') {
         cdr_filter_template_delete($user['login'], $data['id'] ?? null);
         cdr_json(200, ['deleted' => true]);
@@ -249,6 +256,11 @@ try {
     }
     cdr_json(400, ['error' => 'Неизвестное действие']);
 } catch (CdrMaintenanceException $error) {
+    if ($error->retryAfter() !== null) {
+        header('Retry-After: ' . $error->retryAfter());
+    }
+    cdr_json($error->status(), ['error' => $error->getMessage(), 'code' => $error->errorCode()]);
+} catch (CdrCallbackException $error) {
     if ($error->retryAfter() !== null) {
         header('Retry-After: ' . $error->retryAfter());
     }

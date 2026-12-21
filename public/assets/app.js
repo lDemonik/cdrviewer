@@ -1,4 +1,4 @@
-import { DIRECTIONS, QUEUE_STATUS, queueSummary, localDate, periodDates, duration, talkDurationLabel, escapeHtml as e, callResult, chainLabel } from './domain.js?v=20261221-37';
+import { DIRECTIONS, QUEUE_STATUS, queueSummary, localDate, periodDates, duration, talkDurationLabel, escapeHtml as e, callResult, chainLabel } from './domain.js?v=20261221-38';
 
 const $ = id => document.getElementById(id);
 const icon = (name, className = '') => `<svg class="${className}" aria-hidden="true"><use href="#i-${name}"/></svg>`;
@@ -21,7 +21,7 @@ const EMPTY_CABINET_STATS = { summary: EMPTY_SUMMARY, period: null };
 let calls = [], journal = EMPTY_JOURNAL, analytics = EMPTY_ANALYTICS, cabinetStats = EMPTY_CABINET_STATS, lastQuery = '', toastTimer, loadToken = 0, analyticsToken = 0, cabinetStatsToken = 0;
 let analyticsController = null, journalLoaded = false, cabinetStatsKey = '', cabinetStatsReady = false, cabinetStatsLoading = false;
 let queueTimer, queueController, queueUpdatedAt = '', internalUpdatedAt = '', queueFilter = '', internalFilter = '', queueStatusFilter = '', internalStatusFilter = '';
-let directoryTimer, directoryController, directoryUpdatedAt = '', directoryFilter = '', directoryExtensions = [], directoryDepartments = [], directoryDepartmentFilter = '';
+let directoryTimer, directoryController, directoryUpdatedAt = '', directoryFilter = '', directoryExtensions = [], directoryDepartments = [], directoryDepartmentFilter = '', directoryCallPending = null;
 const liveSnapshot = { queues: [], extensions: [] };
 const QUEUE_STATUS_FILTERS = ['ready', 'ringing', 'talking', 'paused', 'offline'];
 const MODES = [['begins', 'Начинается с'], ['contains', 'Содержит'], ['ends', 'Заканчивается на'], ['exact', 'Равно']];
@@ -662,7 +662,13 @@ function renderDirectory(extensions, query = '', filtered = false, departments =
     return 0;
   }
   // Administrators assign a department right on the card, so the book itself is the workplace.
-  const canAssign = typeof account !== 'undefined' && Boolean(account.user?.admin);
+  const signedIn = typeof account !== 'undefined' ? account.user : null;
+  const canAssign = Boolean(signedIn?.admin);
+  const ownExtension = signedIn?.extension;
+  const validExtension = value => typeof value === 'string' && /^[0-9]{2,5}$/.test(value);
+  const ownCard = (extensions || []).find(item => item && item.extension === ownExtension);
+  const ownDialable = Boolean(ownCard) && ownCard.dialable !== false;
+  const callBusy = typeof directoryCallPending !== 'undefined' && Boolean(directoryCallPending);
   const departmentOptions = canAssign
     ? departmentTree(departments).map(item => ({ id: item.id, label: `${departmentIndent(item.depth)}${item.name}` }))
     : [];
@@ -676,7 +682,12 @@ function renderDirectory(extensions, query = '', filtered = false, departments =
     const assign = canAssign
       ? `<select class="directory-card-department" data-assign-card="${e(member.extension)}" aria-label="Отдел абонента ${e(member.extension)}" title="Отдел абонента"><option value="">Без отдела</option>${departmentOptions.map(option => `<option value="${e(option.id)}"${option.id === current ? ' selected' : ''}>${e(option.label)}</option>`).join('')}</select>`
       : `<span class="directory-card-department-readonly" title="Отдел">${e(departmentOf(member) || 'Без отдела')}</span>`;
-    return `<article class="directory-card directory-card-${status}" title="${e(label)}"><span class="directory-avatar"><svg aria-hidden="true"><use href="#i-user"/></svg></span><div class="directory-card-info"><strong class="directory-card-name">${e(named ? member.name : 'Без подписи')}</strong><span class="directory-card-ext">${e(member.extension)}</span>${assign}</div></article>`;
+    const canCall = ownDialable && validExtension(ownExtension) && validExtension(member.extension)
+      && member.extension !== ownExtension && member.dialable !== false;
+    const call = canCall
+      ? `<div class="queue-member-actions directory-card-actions"><button type="button" class="monitor-button" data-call-extension="${e(member.extension)}" title="Позвонить на номер ${e(member.extension)}" aria-label="Позвонить на номер ${e(member.extension)}"${callBusy ? ' disabled aria-busy="true"' : ''}><svg aria-hidden="true"><use href="#i-phone"/></svg></button></div>`
+      : '';
+    return `<article class="directory-card directory-card-${status}" title="${e(label)}"><span class="directory-avatar"><svg aria-hidden="true"><use href="#i-user"/></svg></span><div class="directory-card-info"><strong class="directory-card-name">${e(named ? member.name : 'Без подписи')}</strong><span class="directory-card-ext">${e(member.extension)}</span>${assign}</div>${call}</article>`;
   }).join('');
   return shown.length;
 }
@@ -804,7 +815,10 @@ function setView(view) {
     }
     loadCabinet();
   }
-  else if (view === 'directory') loadDirectory();
+  else if (view === 'directory') {
+    if (typeof refreshDirectoryView === 'function' && typeof directoryExtensions !== 'undefined' && directoryExtensions.length) refreshDirectoryView();
+    loadDirectory();
+  }
   else if (view === 'locked') { $('calls-panel').hidden = true; }
   else { render(); if (typeof journalLoaded === 'undefined' || !journalLoaded) load(state.searched, true); }
   if (['calls', 'monitoring', 'analytics', 'directory', 'cabinet'].includes(view)
@@ -1092,6 +1106,11 @@ $('directory-departments').onclick = event => {
   directoryDepartmentFilter = chip.dataset.directoryDepartment || '';
   refreshDirectoryView();
 };
+$('directory-body').addEventListener('click', event => {
+  const button = event.target.closest('button[data-call-extension]');
+  if (!button || button.disabled) return;
+  startDirectoryCall(button);
+});
 $('directory-body').addEventListener('change', async event => {
   const select = event.target.closest('[data-assign-card]');
   if (!select) return;
@@ -1344,6 +1363,11 @@ async function loadAccount() {
 }
 
 function renderAccount() {
+  const callOwner = `${account.user?.login || ''}|${account.csrf || ''}`;
+  if (typeof directoryCallPending !== 'undefined' && directoryCallPending
+    && (directoryCallPending.owner !== callOwner || directoryCallPending.own !== (account.user?.extension || ''))) {
+    directoryCallPending = null;
+  }
   $('nav-cabinet').hidden = !account.user;
   $('save-filter-template').hidden = !account.user || !sectionAllowed('calls');
   $('account-label').textContent = account.user ? `Выйти · ${account.user.name}` : 'Войти';
@@ -1814,6 +1838,36 @@ $('profile-content').onclick = async event => {
     button.disabled = false; toast(error instanceof TypeError ? 'Сервер недоступен' : error.message);
   }
 };
+
+async function startDirectoryCall(button) {
+  const extension = button?.dataset?.callExtension;
+  const own = account.user?.extension;
+  const validExtension = value => typeof value === 'string' && /^[0-9]{2,5}$/.test(value);
+  if (!validExtension(own)) { toast('К кабинету не привязан внутренний номер'); return; }
+  if (!validExtension(extension) || extension === own) return;
+  if (typeof directoryCallPending !== 'undefined' && directoryCallPending) return;
+  if (!confirm(`Позвонить абоненту ${extension}?\n\nСначала АТС позвонит на ваш номер ${own}. Ответьте на звонок, и станция наберёт ${extension}.`)) return;
+  const owner = `${account.user?.login || ''}|${account.csrf || ''}`;
+  const pending = { extension, owner, own };
+  directoryCallPending = pending;
+  if (typeof refreshDirectoryView === 'function') refreshDirectoryView();
+  try {
+    const result = await cabinetPost('callExtension', { extension });
+    if (directoryCallPending !== pending || account.user?.extension !== own) return;
+    if (result?.accepted !== true) throw new Error('Сервер не подтвердил запуск вызова');
+    toast(`АТС приняла запрос. Ответьте на вызов на номере ${own}.`);
+  } catch (error) {
+    if (directoryCallPending !== pending) return;
+    toast(error instanceof TypeError
+      ? 'Не удалось подтвердить запуск вызова. Дождитесь звонка перед повторной попыткой.'
+      : (error.message || 'Не удалось запустить вызов'));
+  } finally {
+    if (directoryCallPending === pending) {
+      directoryCallPending = null;
+      if (typeof refreshDirectoryView === 'function') refreshDirectoryView();
+    }
+  }
+}
 
 async function startMonitor(button) {
   const mode = button.dataset.monitor, extension = button.dataset.extension;

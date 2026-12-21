@@ -45,6 +45,7 @@ src/access.php
 src/ami.php
 src/auth.php
 src/backup.php
+src/callback.php
 src/cdr.php
 src/departments.php
 src/extensions.php
@@ -64,6 +65,8 @@ tests/analytics_ui.test.mjs
 tests/auth.test.php
 tests/backup.test.php
 tests/cabinet_ui.test.mjs
+tests/callback.test.php
+tests/callback_api.test.php
 tests/departments.test.php
 tests/directory_ui.test.mjs
 tests/domain.test.mjs
@@ -71,6 +74,8 @@ tests/extensions.test.php
 tests/filter_template_ui.test.mjs
 tests/filter_templates.test.php
 tests/filters.test.php
+tests/fixtures/cabinet.php
+tests/fixtures/callback_ami.php
 tests/fixtures/config.php
 tests/fixtures/demo-data.js
 tests/fixtures/maintenance.php

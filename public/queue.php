@@ -43,15 +43,21 @@ if ($section === 'monitoring') {
 if ($mode === 'directory') {
     try {
         $internal = cdr_extensions_snapshot();
+        $extensions = cdr_extensions_departments($internal['extensions']);
+        $callable = array_fill_keys(is_array($internal['callbackExtensions'] ?? null) ? $internal['callbackExtensions'] : [], true);
+        foreach ($extensions as &$item) {
+            $item['dialable'] = isset($callable[(string) ($item['extension'] ?? '')]);
+        }
+        unset($item);
         $result = [
-            'extensions' => cdr_extensions_departments($internal['extensions']),
+            'extensions' => $extensions,
             'extensionsUpdatedAt' => $internal['updatedAt'],
             'extensionsStale' => $internal['stale'],
             'departments' => cdr_departments(),
         ];
         cdr_json(200, $result);
     } catch (Throwable $error) {
-        error_log('cdrviewer directory: ' . $error->getMessage());
+        error_log('cdrviewer directory: extensions snapshot unavailable');
         cdr_json(503, ['extensionsError' => 'Нет свежих данных о внутренних абонентах']);
     }
 }
@@ -59,7 +65,7 @@ if ($mode === 'directory') {
 try {
     $queue = cdr_queue_snapshot();
 } catch (Throwable $error) {
-    error_log('cdrviewer queue: ' . $error->getMessage());
+    error_log('cdrviewer queue: AMI snapshot unavailable');
     $queue = ['queues' => null, 'error' => 'Нет связи с очередью АТС'];
 }
 try {

@@ -205,11 +205,14 @@ test('the call action is the last child of the info grid after name, extension a
 
 test('the second grid column centers the call action across the name and extension only', () => {
   assert.match(styles, /\.directory-card-info\{position:relative;min-width:0;flex:1;display:grid;grid-template-columns:minmax\(0,1fr\) auto;column-gap:var\(--space-2\);gap:2px var\(--space-2\)\}/);
-  const firstColumn = ['name', 'ext', 'department', 'department-readonly']
-    .map(part => `.directory-card-info>.directory-card-${part}`).join(',');
-  assert.ok(styles.includes(`${firstColumn}{grid-column:1;min-width:0}`));
+  assert.match(styles, /\.directory-card-info>\.directory-card-name,\.directory-card-info>\.directory-card-ext\{grid-column:1;min-width:0\}/);
   assert.match(styles, /\.directory-card-info>\.directory-card-actions\{grid-column:2;grid-row:1 \/ span 2;align-self:center;justify-self:end\}/);
   assert.match(styles, /\.directory-card \.directory-card-actions\{[^}]*margin:0;flex-shrink:0/);
+});
+
+test('the department select and read-only label span both columns below the call button', () => {
+  const department = '.directory-card-info>.directory-card-department';
+  assert.ok(styles.includes(`${department},${department}-readonly{grid-column:1 / -1;min-width:0}`));
 });
 
 test('directory rows size to their content without absolute positioning or reserved button padding', () => {

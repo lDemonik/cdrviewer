@@ -221,9 +221,11 @@ dialog{border:1px solid #dfe7e2;border-radius:17px;padding:26px;box-shadow:0 24p
 .directory-avatar::after{content:"";position:absolute;right:-1px;bottom:-1px;width:10px;height:10px;border-radius:50%;border:2px solid #fff;background:#b4bdc2}
 .directory-card-ready .directory-avatar::after{background:#5bbf7a}
 .directory-card-busy .directory-avatar::after{background:#e0a13a}
-.directory-card-info{min-width:0;flex:1;display:grid;gap:2px}
-.directory-card-name-row{display:flex;align-items:center;gap:var(--space-2);min-width:0}
+.directory-card-info{position:relative;min-width:0;flex:1;display:grid;gap:2px}
+.directory-card-name-row{display:flex;align-items:center;gap:var(--space-2);min-width:0;height:var(--space-4);line-height:var(--space-4)}
 .directory-card-name-row .directory-card-name{flex:1;min-width:0}
+.directory-card-callable .directory-card-info{padding-right:calc(var(--space-5) + var(--space-2))}
+.directory-card-name-row .directory-card-actions{position:absolute;right:0;top:var(--space-2);transform:translateY(-50%);margin:0;z-index:1}
 .directory-card-name{font-size:12px;font-weight:600;color:#3f4f56;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .directory-card-ext{display:flex;align-items:center;gap:6px;font-size:11px;color:#7c878c;font-variant-numeric:tabular-nums}
 .directory-card-ext::before{content:"";width:3px;height:12px;border-radius:2px;background:#b4bdc2}

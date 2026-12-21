@@ -165,7 +165,12 @@ function callDirectory(admin = false) {
   function checkButtons(numbers, busy = false) {
     const tags = body.innerHTML.match(/<button\b[^>]*>/g) ?? [];
     assert.deepEqual(tags.map(tag => tag.match(/data-call-extension="(\d+)"/)?.[1]), numbers);
-    assert.doesNotMatch(body.innerHTML, /\bdirectory-card-callable\b/);
+    const cards = [...body.innerHTML.matchAll(/<article\b[^>]*class="([^"]*)"[^>]*>([\s\S]*?)<\/article>/g)];
+    assert.equal(cards.length, (body.innerHTML.match(/<article\b/g) ?? []).length);
+    for (const [, classes, card] of cards) {
+      assert.equal(classes.split(/\s+/).includes('directory-card-callable'), /<button\b[^>]*data-call-extension=/.test(card),
+        'Reserve space exactly on cards with a call button, including pending calls');
+    }
     for (const tag of tags) {
       assert.equal(/\bdisabled\b/.test(tag), busy);
       assert.equal(tag.includes('aria-busy="true"'), busy);
@@ -189,14 +194,22 @@ test('the call button remains inside the name row in the card markup', () => {
   }
 });
 
-test('the call button stays in flex flow and aligns with the center of the name row', () => {
-  assert.match(styles, /\.directory-card-info\{[^}]*flex:1;/);
-  assert.match(styles, /\.directory-card-name-row\{display:flex;align-items:center;gap:var\(--space-2\);min-width:0\}/);
+test('the call button is centered on the 16px name row without increasing its height', () => {
+  assert.match(styles, /:root\{[^}]*--space-4:16px;/);
+  assert.match(styles, /:root\{[^}]*--space-2:8px;/);
+  // The info grid anchors the button; the intervening name row stays unpositioned.
+  assert.match(styles, /\.directory-card-info\{position:relative;[^}]*flex:1;display:grid;/);
+  assert.match(styles, /\.directory-card-name-row\{display:flex;align-items:center;gap:var\(--space-2\);min-width:0;height:var\(--space-4\);line-height:var\(--space-4\)\}/);
   assert.match(styles, /\.directory-card-name-row \.directory-card-name\{flex:1;min-width:0\}/);
+  assert.match(styles, /\.directory-card-name-row \.directory-card-actions\{position:absolute;right:0;top:var\(--space-2\);transform:translateY\(-50%\);margin:0;z-index:1\}/);
   assert.match(styles, /\.directory-card \.directory-card-actions\{[^}]*margin:0;flex-shrink:0/);
-  assert.doesNotMatch(styles, /\.directory-card-callable\b|\.directory-card-info\s*\{[^}]*padding-right\s*:/);
-  assert.doesNotMatch(styles, /\.directory-card\s*\{[^}]*position\s*:\s*relative\b/);
-  assert.doesNotMatch(styles, /\.(?:directory-card-actions|queue-member-actions|monitor-button)\s*\{[^}]*(?:position\s*:\s*(?:absolute|fixed)\b|transform\s*:\s*translate)/);
+  assert.doesNotMatch(styles, /\.directory-card(?:-name-row)?\s*\{[^}]*position\s*:\s*relative\b/);
+});
+
+test('callable cards reserve horizontal space only, leaving card and row heights unchanged', () => {
+  const padding = '.directory-card-callable .directory-card-info{padding-right:calc(var(--space-5) + var(--space-2))}';
+  assert.deepEqual(styles.match(/\.directory-card-callable\b[^{}]*\{[^}]*\}/g), [padding]);
+  assert.doesNotMatch(styles.replace(padding, ''), /\.directory-card-info\s*\{[^}]*\bpadding(?:-right)?\s*:/);
 });
 
 test('a directory refresh removes the call button when a target becomes unavailable for callbacks', () => {

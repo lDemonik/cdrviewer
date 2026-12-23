@@ -77,6 +77,7 @@ tests/domain.test.mjs
 tests/extensions.test.php
 tests/filter_template_ui.test.mjs
 tests/filter_templates.test.php
+tests/filter_templates_api.test.php
 tests/filters.test.php
 tests/fixtures/cabinet.php
 tests/fixtures/callback_ami.php

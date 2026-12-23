@@ -34,7 +34,7 @@ final class CabinetInput
 }
 
 if (($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE__ && ($argv[1] ?? '') === 'request') {
-    [$login, $body, $headers, $scenario] = json_decode($argv[2], true, 16, JSON_THROW_ON_ERROR);
+    [$login, $body, $headers, $scenario, $query] = json_decode($argv[2], true, 16, JSON_THROW_ON_ERROR);
     if (function_exists('stream_socket_client') || function_exists('header')) {
         throw new RuntimeException('Request must run with network and native headers disabled');
     }
@@ -74,6 +74,7 @@ if (($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE__ && ($argv[1] ?? '') === 're
     register_shutdown_function(static function (): void {
         echo "\n", json_encode([http_response_code(), CabinetInput::$headers], JSON_THROW_ON_ERROR);
     });
+    $_GET = $query;
     if ($body === null && $scenario !== null) {
         $_GET = ['section' => $scenario === 'queue-failure' ? 'monitoring' : 'directory'];
         require getcwd() . '/public/queue.php';
@@ -82,14 +83,14 @@ if (($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE__ && ($argv[1] ?? '') === 're
 }
 
 function cabinet_request(int $expected, ?string $login, ?array $body, array $headers = [],
-    ?string $scenario = null, ?string &$log = null): array
+    ?string $scenario = null, ?string &$log = null, array $query = []): array
 {
     $disabled = 'header,proc_open,stream_socket_client,fsockopen,pfsockopen,exec,shell_exec,curl_exec';
     if ($scenario === 'flock-failure') $disabled .= ',flock';
     $args = [PHP_BINARY, '-d', 'session.save_path=' . sys_get_temp_dir(), '-d', 'allow_url_fopen=0',
         '-d', 'error_reporting=-1', '-d', 'log_errors=1', '-d', 'error_log=', '-d', 'display_errors=stderr',
         '-d', "disable_functions=$disabled",
-        __FILE__, 'request', json_encode([$login, $body, $headers, $scenario], JSON_THROW_ON_ERROR)];
+        __FILE__, 'request', json_encode([$login, $body, $headers, $scenario, $query], JSON_THROW_ON_ERROR)];
     $process = proc_open($args, [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, dirname(cdr_data_dir()) . '/app');
     $output = stream_get_contents($pipes[1]);
     $log = stream_get_contents($pipes[2]);

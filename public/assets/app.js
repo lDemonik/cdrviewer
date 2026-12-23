@@ -1,4 +1,4 @@
-import { DIRECTIONS, QUEUE_STATUS, queueSummary, localDate, periodDates, duration, talkDurationLabel, escapeHtml as e, callResult, chainLabel } from './domain.js?v=20261221-50';
+import { DIRECTIONS, QUEUE_STATUS, queueSummary, localDate, periodDates, duration, talkDurationLabel, escapeHtml as e, callResult, chainLabel } from './domain.js?v=20261223-51';
 
 const $ = id => document.getElementById(id);
 const icon = (name, className = '') => `<svg class="${className}" aria-hidden="true"><use href="#i-${name}"/></svg>`;
@@ -1108,7 +1108,7 @@ $('prev-page').onclick = () => reloadPage(journal.page - 1);
 $('next-page').onclick = () => reloadPage(journal.page + 1);
 $('more-filters').onclick = () => toggleExtra($('more-filters').getAttribute('aria-expanded') !== 'true');
 $('reset-filters').onclick = resetFilters; $('empty-reset').onclick = resetFilters;
-$('refresh').onclick = () => { if (state.view === 'monitoring') { loadQueue(); } else if (state.view === 'analytics') { loadAnalytics(); } else if (state.view === 'cabinet') { refreshCabinet(); } else if (state.view === 'directory') { loadDirectory(); } else load(state.searched, true); };
+$('refresh').onclick = () => { if (state.view === 'monitoring') { loadQueue(); } else if (state.view === 'analytics') { loadAnalytics(); } else if (state.view === 'cabinet') { refreshCabinet(); } else if (state.view === 'directory') { loadDirectory(); } else { load(state.searched, true); if (typeof loadFilterTemplates === 'function') loadFilterTemplates(); } };
 $('queue-filter').oninput = () => {
   queueFilter = $('queue-filter').value;
   renderQueues(liveFiltered(liveSnapshot.queues, [], queueFilter, queueStatusFilter).queues, 'queue-content', '', Boolean(queueFilter.trim() || queueStatusFilter));
@@ -1174,6 +1174,7 @@ document.addEventListener('visibilitychange', () => {
     else if (state.view === 'cabinet') loadCabinet();
     else if (state.view === 'directory') loadDirectory();
     else if (state.view === 'analytics') loadAnalytics();
+    else if (state.view === 'calls' && typeof loadFilterTemplates === 'function') loadFilterTemplates();
   }
 });
 window.addEventListener('pagehide', () => { stopQueue(); stopCabinet(); stopDirectory(); stopAnalytics(); });
@@ -1220,7 +1221,7 @@ $('export').onclick = async () => {
     $('export').disabled = fromAnalytics ? !analytics.summary.total : !journal.total;
   }
 };
-$('help').onclick = () => info('Быстрый старт', '<ul class="help-list"><li>Выберите день или период. Кнопка обновления перезагружает данные с АТС.</li><li>«Фильтры» ищут ровно то, что видно в строке журнала: кто звонил, куда звонили, каналы, комментарий, длительность и статус звонка. В полях «Кто звонил» и «Куда звонили» можно указать несколько номеров через запятую, пробел или точку с запятой, либо маску Asterisk, например _1XXX. Отметка «Не» исключает звонок целиком, поэтому найденное и исключённое всегда дают весь период.</li><li>Все фильтры, число строк на странице и «Только с записью» применяются по кнопке «Искать». Сортировка по заголовку столбца применяется сразу и число найденных звонков не меняет.</li><li>Статус звонка показывает, чем звонок закончился для клиента: «Ответил сотрудник», «Ответ без сотрудника» (ответила АТС), «Не дождался ответа» (клиент положил трубку до очереди), «Без ответа оператора» (клиент положил трубку в очереди), «Никто не ответил», «Занято», «Ошибка».</li><li>Вошедшие пользователи могут сохранять общие шаблоны фильтров и применять их из списка.</li><li>Кнопка ▶ в колонке «Запись» открывает небольшой плеер: перемотка, громкость и скачивание записи. Иконка в колонке «Детали звонка» открывает подробности звонка.</li><li>CSV содержит все найденные звонки, а не только текущую страницу.</li></ul><p>«Без ответа» в сводке включает все статусы, кроме ответа сотрудника. Время указано по часам АТС. Все данные берутся из базы CDR.</p>');
+$('help').onclick = () => info('Быстрый старт', '<ul class="help-list"><li>Выберите день или период. Кнопка обновления перезагружает данные с АТС.</li><li>«Фильтры» ищут ровно то, что видно в строке журнала: кто звонил, куда звонили, каналы, комментарий, длительность и статус звонка. В полях «Кто звонил» и «Куда звонили» можно указать несколько номеров через запятую, пробел или точку с запятой, либо маску Asterisk, например _1XXX. Отметка «Не» исключает звонок целиком, поэтому найденное и исключённое всегда дают весь период.</li><li>Все фильтры, число строк на странице и «Только с записью» применяются по кнопке «Искать». Сортировка по заголовку столбца применяется сразу и число найденных звонков не меняет.</li><li>Статус звонка показывает, чем звонок закончился для клиента: «Ответил сотрудник», «Ответ без сотрудника» (ответила АТС), «Не дождался ответа» (клиент положил трубку до очереди), «Без ответа оператора» (клиент положил трубку в очереди), «Никто не ответил», «Занято», «Ошибка».</li><li>Вошедшие пользователи могут сохранять личные шаблоны фильтров, применять их из списка и при необходимости открывать к ним доступ другим пользователям.</li><li>Кнопка ▶ в колонке «Запись» открывает небольшой плеер: перемотка, громкость и скачивание записи. Иконка в колонке «Детали звонка» открывает подробности звонка.</li><li>CSV содержит все найденные звонки, а не только текущую страницу.</li></ul><p>«Без ответа» в сводке включает все статусы, кроме ответа сотрудника. Время указано по часам АТС. Все данные берутся из базы CDR.</p>');
 document.querySelectorAll('.nav [data-view]').forEach(button => button.onclick = () => setView(button.dataset.view));
 document.querySelectorAll('[data-period]').forEach(button => button.onclick = () => { setAnalyticsPeriod(button.dataset.period); loadAnalytics(); });
 $('analytics-dates').onsubmit = event => { event.preventDefault(); loadAnalytics(); };
@@ -1229,7 +1230,7 @@ $('analytics-dates').onsubmit = event => { event.preventDefault(); loadAnalytics
   loadAnalytics();
 });
 let account = { user: null, csrf: '', setupRequired: false, access: {} };
-let filterTemplates = [];
+let filterTemplates = [], templatePublicPending = '';
 let cabinetTimer, cabinetController, cabinetData = null, cabinetUsersKey = '', departmentAdminKey = '', accessAdminKey = '', accessAdminBase = null, cabinetSeq = 0, accessSaveSeq = 0, accountSeq = 0, loginMode = 'login';
 let accessDirty = false, accessSaving = false;
 let booted = false;
@@ -1374,6 +1375,7 @@ function invalidateAccessData() {
   if (typeof EMPTY_ANALYTICS !== 'undefined') analytics = EMPTY_ANALYTICS;
   if (typeof analyticsToken === 'number') analyticsToken += 1;
   filterTemplates = [];
+  if (typeof templatePublicPending !== 'undefined') templatePublicPending = '';
   if (typeof historyController !== 'undefined') historyController?.abort();
   if (typeof stopQueue === 'function') stopQueue();
   if (typeof stopDirectory === 'function') stopDirectory();
@@ -1546,7 +1548,21 @@ function renderFilterTemplates(preferred = '') {
 
 function updateFilterTemplateActions() {
   const item = filterTemplates.find(template => template.id === $('filter-template').value);
-  $('delete-filter-template').hidden = !item?.canDelete;
+  const status = $('filter-template-status'), toggle = $('toggle-filter-template-public'), remove = $('delete-filter-template');
+  if (remove) remove.hidden = !item?.canDelete;
+  if (status) {
+    if (item) {
+      status.hidden = false;
+      status.textContent = `${item.isPublic ? 'Публичный' : 'Личный'} · ${item.createdBy || ''}`;
+    } else {
+      status.hidden = true; status.textContent = '';
+    }
+  }
+  if (toggle) {
+    toggle.hidden = !item?.isOwner;
+    toggle.textContent = item?.isPublic ? 'Сделать личным' : 'Сделать публичным';
+    toggle.disabled = Boolean(templatePublicPending && templatePublicPending === item?.id);
+  }
 }
 
 async function loadFilterTemplates(preferred = '') {
@@ -1557,10 +1573,11 @@ async function loadFilterTemplates(preferred = '') {
     const response = await fetch('cabinet.php?templates=1', { signal: controller.signal, headers: { Accept: 'application/json' }, cache: 'no-store' });
     const data = await response.json().catch(() => null);
     if (ownerKey && typeof accessOwnerKey === 'function' && ownerKey !== accessOwnerKey()) return;
-    if (!response.ok || !data || !Array.isArray(data.templates)) throw new Error(data?.error || 'Не удалось загрузить общие шаблоны');
+    if (!response.ok || !data || !Array.isArray(data.templates)) throw new Error(data?.error || 'Не удалось загрузить шаблоны');
     filterTemplates = data.templates;
     renderFilterTemplates(preferred);
   } catch (error) {
+    if (ownerKey && typeof accessOwnerKey === 'function' && ownerKey !== accessOwnerKey()) return;
     filterTemplates = []; renderFilterTemplates();
     toast(error.name === 'AbortError' ? 'Нет ответа от сервера' : error instanceof TypeError ? 'Сервер недоступен' : error.message);
   } finally {
@@ -1568,9 +1585,21 @@ async function loadFilterTemplates(preferred = '') {
   }
 }
 
+function templateFiltersAllowed(filters) {
+  const canRead = typeof journalCan === 'function' ? journalCan('canReadComments') : true;
+  const canListen = typeof journalCan === 'function' ? journalCan('canListen') : true;
+  if (!canRead && (Object.keys(filters).some(key => key === 'userfield' || key.startsWith('userfield_')) || filters.sort_field === 'comment')) return false;
+  if (!canListen && filters.recorded === '1') return false;
+  return true;
+}
+
 function applyFilterTemplate() {
   const template = filterTemplates.find(item => item.id === $('filter-template').value);
   if (!template) return;
+  if (!templateFiltersAllowed(template.filters || {})) {
+    toast('Шаблон содержит недоступные для вашего доступа фильтры');
+    return;
+  }
   const form = $('extra-filters');
   const selected = $('filter-template').value, pageSize = $('page-size').value;
   const sort = state.sort, ascending = state.ascending;
@@ -1606,11 +1635,39 @@ $('filter-template').onchange = () => {
   if ($('filter-template').value) applyFilterTemplate();
   else resetFilters();
 };
+$('toggle-filter-template-public').onclick = async () => {
+  const template = filterTemplates.find(item => item.id === $('filter-template').value);
+  if (!template?.isOwner || templatePublicPending) return;
+  const toggle = $('toggle-filter-template-public');
+  const ownerKey = typeof accessOwnerKey === 'function' ? accessOwnerKey() : '';
+  const id = template.id;
+  templatePublicPending = id;
+  if (toggle) toggle.disabled = true;
+  try {
+    await cabinetPost('setFilterTemplatePublic', { id, isPublic: !template.isPublic });
+    if (ownerKey && typeof accessOwnerKey === 'function' && ownerKey !== accessOwnerKey()) return;
+    if (templatePublicPending !== id) return;
+    await loadFilterTemplates(id);
+  } catch (failure) {
+    if (ownerKey && typeof accessOwnerKey === 'function' && ownerKey !== accessOwnerKey()) return;
+    if (templatePublicPending !== id) return;
+    toast(failure instanceof TypeError ? 'Сервер недоступен' : failure.message);
+    updateFilterTemplateActions();
+  } finally {
+    if (templatePublicPending === id) {
+      templatePublicPending = '';
+      if (toggle) toggle.disabled = false;
+      updateFilterTemplateActions();
+    }
+  }
+};
 $('delete-filter-template').onclick = async () => {
   const template = filterTemplates.find(item => item.id === $('filter-template').value);
-  if (!template?.canDelete || !confirm(`Удалить общий шаблон «${template.name}»?`)) return;
+  if (!template?.canDelete || !confirm(`Удалить шаблон «${template.name}»?`)) return;
+  const ownerKey = typeof accessOwnerKey === 'function' ? accessOwnerKey() : '';
   try {
     await cabinetPost('deleteFilterTemplate', { id: template.id });
+    if (ownerKey && typeof accessOwnerKey === 'function' && ownerKey !== accessOwnerKey()) return;
     await loadFilterTemplates(); toast('Шаблон удалён');
   } catch (error) { toast(error instanceof TypeError ? 'Сервер недоступен' : error.message); }
 };
@@ -1634,7 +1691,7 @@ $('filter-template-form').onsubmit = async event => {
     });
     $('filter-template-dialog').close();
     await loadFilterTemplates(result.template?.id);
-    toast('Общий шаблон сохранён');
+    toast('Шаблон сохранён');
   } catch (failure) {
     error.textContent = failure instanceof TypeError ? 'Сервер недоступен' : failure.message;
     error.hidden = false;

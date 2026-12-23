@@ -8,8 +8,8 @@
   <meta name="app-version" content="{{APP_VERSION}}">
   <title>CDRViewer · Журнал звонков</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='12' fill='%23123a33'/%3E%3Cpath d='M11 24v-8m6 14V10m6 17V13m6 10v-6' stroke='%238ae3ba' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="./assets/styles.css?v=20261221-54">
-  <script type="module" src="./assets/app.js?v=20261221-50"></script>
+  <link rel="stylesheet" href="./assets/styles.css?v=20261223-55">
+  <script type="module" src="./assets/app.js?v=20261223-51"></script>
 </head>
 <body data-view="calls" data-boot="pending">
   <svg class="icon-library" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -270,7 +270,7 @@
         <p class="calls-access-note" id="calls-access-note" role="status" hidden></p>
         <form id="extra-filters" class="cdr-search" aria-label="Поиск в CDR">
           <div class="sf-grid" id="sf-grid"></div>
-          <div class="sf-actions"><button type="submit" class="button primary">Искать</button><button type="button" id="reset-filters" class="button">Сбросить фильтр</button><span id="filters-dirty" class="filters-dirty" role="status" hidden>есть неприменённые изменения</span><label><input type="radio" name="mode" value="all" checked>По всем фильтрам</label><label><input type="radio" name="mode" value="any">По любому из фильтров</label><div class="sf-template-controls" id="filter-template-controls"><select id="filter-template" aria-label="Общие шаблоны фильтров"><option value="">Без шаблона</option></select><button type="button" id="delete-filter-template" class="text-button danger" hidden>Удалить</button><button type="button" id="save-filter-template" class="text-button" hidden>Сохранить шаблон</button></div></div>
+          <div class="sf-actions"><button type="submit" class="button primary">Искать</button><button type="button" id="reset-filters" class="button">Сбросить фильтр</button><span id="filters-dirty" class="filters-dirty" role="status" hidden>есть неприменённые изменения</span><label><input type="radio" name="mode" value="all" checked>По всем фильтрам</label><label><input type="radio" name="mode" value="any">По любому из фильтров</label><div class="sf-template-controls" id="filter-template-controls"><select id="filter-template" aria-label="Шаблоны фильтров"><option value="">Без шаблона</option></select><span id="filter-template-status" role="status" hidden></span><button type="button" id="toggle-filter-template-public" class="text-button" hidden>Сделать публичным</button><button type="button" id="delete-filter-template" class="text-button danger" hidden>Удалить</button><button type="button" id="save-filter-template" class="text-button" hidden>Сохранить шаблон</button></div></div>
         </form>
         <p id="search-summary" class="search-summary" role="status" hidden></p>
         <div class="table-scroll"><table class="cdr-table"><thead><tr><th scope="col" rowspan="2"><button class="sort-button" data-sort="date">Дата и время <span id="sort-date">↓</span></button></th><th scope="col" rowspan="2">Статус</th><th scope="col" rowspan="2">Кто звонил</th><th scope="col" rowspan="2">Куда звонили</th><th scope="colgroup" colspan="2">Длительность</th><th scope="col" rowspan="2">Вх. канал</th><th scope="col" rowspan="2">Исх. канал</th><th scope="col" rowspan="2" data-col="recording">Запись</th><th scope="col" rowspan="2" data-col="comment">Комментарий</th><th scope="col" rowspan="2">Детали звонка</th></tr><tr><th scope="col">ожидание ответа</th><th scope="col"><button class="sort-button" data-sort="duration">обработка звонка <span id="sort-duration"></span></button></th></tr></thead><tbody id="calls-body"></tbody></table></div>
@@ -313,7 +313,7 @@
       <p class="queue-error" id="login-error" role="alert" hidden></p>
       <button class="button primary" type="submit" id="login-submit">Войти</button></form></dialog>
   <dialog id="filter-template-dialog" class="info-dialog login-dialog" aria-labelledby="filter-template-title"><div class="dialog-top"><span class="eyebrow">ЖУРНАЛ ЗВОНКОВ</span><button class="icon-button" id="close-filter-template" aria-label="Закрыть окно"><svg><use href="#i-close"/></svg></button></div>
-    <form id="filter-template-form" class="login-form"><h2 id="filter-template-title">Сохранить шаблон</h2><p>Шаблон будет доступен всем вошедшим пользователям.</p>
+    <form id="filter-template-form" class="login-form"><h2 id="filter-template-title">Сохранить шаблон</h2><p>Шаблон сохранится как личный (только вам). После сохранения его можно сделать публичным и в любой момент отозвать доступ.</p>
       <label>Название<input name="name" required maxlength="60" autocomplete="off"></label>
       <p class="queue-error" id="filter-template-error" role="alert" hidden></p>
       <div class="template-dialog-actions"><button class="button primary" type="submit" id="filter-template-submit">Сохранить</button><button class="text-button" type="button" id="cancel-filter-template">Отмена</button></div>

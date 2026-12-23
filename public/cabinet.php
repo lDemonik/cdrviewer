@@ -70,6 +70,29 @@ function cabinet_extensions(): ?array
     }
 }
 
+/** Returns the stable account id, assigning one to older accounts before the first template save. */
+function cabinet_template_owner(array $user): string
+{
+    $login = (string) ($user['login'] ?? '');
+    if ($login === '') return '';
+    $store = cdr_operators_store();
+    $current = $store['users'][$login] ?? null;
+    if (is_array($current) && is_string($current['accountId'] ?? null) && $current['accountId'] !== '') {
+        return $current['accountId'];
+    }
+    return cdr_operators_store_update(function (array &$store) use ($login): string {
+        if (!isset($store['users'][$login]) || !is_array($store['users'][$login])) {
+            throw new DomainException('Кабинет не найден');
+        }
+        $id = $store['users'][$login]['accountId'] ?? '';
+        if (!is_string($id) || $id === '') {
+            $id = cdr_account_id_new();
+            $store['users'][$login]['accountId'] = $id;
+        }
+        return $id;
+    });
+}
+
 try {
     cdr_session_start();
     $user = cdr_session_user();
@@ -97,16 +120,8 @@ try {
             $ownerId = (string) ($context['storedUser']['accountId'] ?? '');
             $limited = $personal && empty($scope['isAll']) && empty($scope['isAdmin']);
             $templates = cdr_filter_templates($user['login'] ?? null, $ownerId !== '' ? $ownerId : null, $limited);
-            if ($personal) {
-                $templates = array_values(array_filter($templates, static function ($item) use ($scope) {
-                    try {
-                        cdr_call_query_validate($item['filters'] ?? [], $scope);
-                        return true;
-                    } catch (DomainException) {
-                        return false;
-                    }
-                }));
-            }
+            $templates = array_values(array_filter($templates,
+                static fn($item) => cdr_filter_template_scope_allowed($item['filters'] ?? [], $scope)));
             cdr_json(200, ['templates' => $templates]);
         }
         if (($_GET['stats'] ?? null) === '1') {
@@ -264,21 +279,21 @@ try {
         cdr_json(200, ['paused' => $data['paused']]);
     }
     if ($action === 'saveFilterTemplate') {
-        if ($personal) {
-            if (($scope['isDenied'] ?? false) || ($scope['mode'] ?? 'none') === 'none') {
-                cdr_json(403, ['error' => 'Журнал звонков недоступен']);
-            }
-            if (empty($scope['isAll']) && empty($scope['isAdmin'])) {
-                try {
-                    cdr_call_query_validate(is_array($data['filters'] ?? null) ? $data['filters'] : [], $scope);
-                } catch (DomainException $error) {
-                    cdr_json(403, ['error' => $error->getMessage()]);
-                }
-            }
+        if ($personal && (($scope['isDenied'] ?? false) || ($scope['mode'] ?? 'none') === 'none')) {
+            cdr_json(403, ['error' => 'Журнал звонков недоступен']);
         }
-        $ownerId = $personal ? (string) ($context['storedUser']['accountId'] ?? '') : null;
-        $template = cdr_filter_template_save($user['login'], $data['name'] ?? null, $data['filters'] ?? null,
-            $ownerId !== '' ? $ownerId : null);
+        $isPublic = false;
+        if (array_key_exists('isPublic', $data)) {
+            if (!is_bool($data['isPublic'])) cdr_json(400, ['error' => 'Некорректный флаг публикации']);
+            $isPublic = $data['isPublic'];
+        }
+        $normalizedFilters = cdr_filter_template_filters($data['filters'] ?? null);
+        if (!cdr_filter_template_scope_allowed($normalizedFilters, $scope)) {
+            cdr_json(403, ['error' => 'Условия шаблона недоступны для вашего доступа']);
+        }
+        $ownerId = cabinet_template_owner($user);
+        $template = cdr_filter_template_save($user['login'], $data['name'] ?? null, $normalizedFilters,
+            $ownerId !== '' ? $ownerId : null, $isPublic);
         cdr_json(200, ['template' => $template]);
     }
     if ($action === 'monitor') {
@@ -305,11 +320,28 @@ try {
         }
         cdr_json(202, cdr_callback_start($user, $data['extension'] ?? null));
     }
+    if ($action === 'setFilterTemplatePublic') {
+        if ($personal && (($scope['isDenied'] ?? false) || ($scope['mode'] ?? 'none') === 'none')) {
+            cdr_json(403, ['error' => 'Журнал звонков недоступен']);
+        }
+        if (array_diff(array_keys($data), ['action', 'id', 'isPublic'])
+            || !array_key_exists('isPublic', $data) || !is_bool($data['isPublic']) || !is_string($data['id'] ?? null)) {
+            cdr_json(400, ['error' => 'Некорректные параметры публикации шаблона']);
+        }
+        $ownerId = cabinet_template_owner($user);
+        try {
+            cdr_filter_template_set_public($user['login'], $data['id'], $data['isPublic'],
+                $ownerId !== '' ? $ownerId : null, $scope);
+        } catch (CdrFilterTemplateForbiddenException $error) {
+            cdr_json(403, ['error' => $error->getMessage()]);
+        }
+        cdr_json(200, ['id' => $data['id'], 'isPublic' => $data['isPublic']]);
+    }
     if ($action === 'deleteFilterTemplate') {
         if ($personal && (($scope['isDenied'] ?? false) || ($scope['mode'] ?? 'none') === 'none')) {
             cdr_json(403, ['error' => 'Журнал звонков недоступен']);
         }
-        $ownerId = $personal ? (string) ($context['storedUser']['accountId'] ?? '') : null;
+        $ownerId = cabinet_template_owner($user);
         cdr_filter_template_delete($user['login'], $data['id'] ?? null, $ownerId !== '' ? $ownerId : null);
         cdr_json(200, ['deleted' => true]);
     }

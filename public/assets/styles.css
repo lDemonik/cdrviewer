@@ -332,17 +332,20 @@ body:not([data-boot="ready"]) .page-footer{display:none!important}
 .department-name-cell[data-depth="11"]{padding-left:188px}
 .department-name-cell[data-depth="12"]{padding-left:204px}
 #filter-template-status{min-width:0;max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:10px;color:var(--muted)}
-.user-form .role-hint{max-width:260px;color:var(--muted);font-size:10px;font-weight:400;line-height:1.45;white-space:normal}
-.user-form{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));align-items:start;gap:var(--ui-gap);padding:var(--ui-pad);border-top:1px solid var(--line);background:#fafcfb;font-size:10px;color:var(--muted)}
-.user-form>strong{grid-column:1/-1;font-size:11px;color:var(--ink)}
-.user-form>label{display:grid;gap:var(--space-1);min-width:0}
-.user-form input,.user-form select{width:100%;min-width:0;height:var(--ui-button-height);border:1px solid #dfe6e8;border-radius:var(--ui-radius);background:#fff;font-size:11px;color:var(--ink);padding:0 var(--ui-control-gap)}
-.user-form>.button{align-self:end;min-height:var(--ui-button-height);padding:0 var(--ui-button-pad-x)}
-.user-form>.queue-error{grid-column:1/-1;border-radius:var(--ui-radius);margin:0}
-.user-form .role-hint{display:block;max-width:none;color:var(--muted);font-size:10px;font-weight:400;line-height:1.45;white-space:normal}
-.journal-access-fields{grid-column:1/-1;box-sizing:border-box;display:grid;gap:var(--ui-gap);padding:var(--ui-pad);border:1px solid var(--ui-border);border-radius:var(--ui-radius);background:#fff;min-width:0}
+.user-form .role-hint{max-width:260px;color:var(--muted);font-size:10px;font-weight:400;line-height:1.45;white-space:normal}.user-form{display:flex;flex-wrap:wrap;align-items:flex-start;gap:var(--ui-gap);padding:var(--ui-pad);border-top:1px solid var(--line);background:#fafcfb;font-size:10px;color:var(--muted)}
+.user-form>strong{flex:1 0 100%;font-size:11px;color:var(--ink)}
+.user-form>label{display:grid;gap:var(--space-1);min-width:0;width:auto}
+.user-form input,.user-form select{width:auto;min-width:150px;height:var(--ui-button-height);border:1px solid #dfe6e8;border-radius:var(--ui-radius);background:#fff;font-size:11px;color:var(--ink);padding:0 var(--ui-control-gap)}
+.user-form input[name=login],.user-form input[name=name]{width:170px}
+.user-form select#user-extension{min-width:210px}
+.user-form label:has(#user-role-hint){width:240px;max-width:100%}
+.user-form label:has(#user-role-hint) select{width:100%}
+.user-form .role-hint{display:block;max-width:240px;padding-left:var(--ui-control-gap);border-left:2px solid #cfe1d6;color:var(--muted);font-size:10px;font-weight:400;line-height:1.45;white-space:normal}
+.user-form>.button{align-self:flex-end;min-height:var(--ui-button-height);padding:0 var(--ui-button-pad-x)}
+.user-form>.queue-error{flex:1 0 100%;border-radius:var(--ui-radius);margin:0}
+.journal-access-fields{flex:1 0 100%;max-width:760px;box-sizing:border-box;display:grid;gap:var(--ui-gap);padding:var(--ui-pad);border:1px solid var(--ui-border);border-radius:var(--ui-radius);background:#fff;min-width:0}
 .journal-access-fields>legend{padding:0 var(--space-1);color:#33434a;font-size:11px;font-weight:600}
-.journal-access-fields>label{display:grid;gap:var(--space-1);max-width:340px;min-width:0}
+.journal-access-fields>label{display:grid;gap:var(--space-1);max-width:320px;min-width:0}
 .journal-access-fields>#user-journal-masks-row{max-width:none}
 .journal-access-fields .journal-access-hint{margin:0;color:var(--muted);font-size:10px;line-height:1.45}
 .journal-access-fields .journal-group-title{color:#33434a;font-size:11px;font-weight:600}
@@ -355,5 +358,4 @@ body:not([data-boot="ready"]) .page-footer{display:none!important}
 .journal-access-fields small{display:block;color:var(--muted);font-weight:400;font-size:10px;line-height:1.4}
 .journal-access-fields #user-journal-masks-row{padding:var(--ui-control-gap);border:1px solid var(--line);border-radius:var(--ui-radius);background:#fafcfb}
 .journal-preview-actions{display:flex;flex-wrap:wrap;align-items:center;gap:var(--ui-control-gap);font-size:11px;color:#40564b}
-@media(max-width:900px){.user-form{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@media(max-width:540px){.user-form{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:760px){.user-form>label,.user-form label:has(#user-role-hint){width:100%}.user-form input,.user-form select{width:100%}.journal-access-fields{max-width:none}}

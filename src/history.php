@@ -187,6 +187,7 @@ function cdr_history(string $id, ?array $scope = null): ?array
             $statement = $pdo->prepare('SELECT * FROM cdr WHERE id = ?');
             $statement->execute([(int) $row['id']]);
         }
+        $legs = $statement->fetchAll();
     } else {
         $statement = $pdo->prepare('SELECT * FROM cdr WHERE linkedid = ? ORDER BY calldate, id');
         $statement->execute([$id]);
@@ -194,9 +195,9 @@ function cdr_history(string $id, ?array $scope = null): ?array
         if (!$legs) {
             $statement = $pdo->prepare("SELECT * FROM cdr WHERE linkedid = '' AND uniqueid = ? ORDER BY calldate, id");
             $statement->execute([$id]);
+            $legs = $statement->fetchAll();
         }
     }
-    $legs = $statement->fetchAll();
     if (!$legs) {
         return null;
     }

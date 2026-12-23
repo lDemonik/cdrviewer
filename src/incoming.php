@@ -51,6 +51,7 @@ function cdr_incoming_bridges(array $call, array $events): array
     }
     $intervals = [];
     $employee = '';
+    $employees = [];
     $first = null;
     $talkKnown = true;
     foreach ($bridges as $members) {
@@ -65,6 +66,7 @@ function cdr_incoming_bridges(array $call, array $events): array
                 if ($end < $start) continue;
                 $talkKnown = $talkKnown && ($callerEnd !== null || $otherEnd !== null);
                 $intervals[] = [$start, $end];
+                $employees[$channels[$other['uid']]] = $channels[$other['uid']];
                 if ($first === null || $start < $first) {
                     $first = $start;
                     $employee = $channels[$other['uid']];
@@ -73,7 +75,8 @@ function cdr_incoming_bridges(array $call, array $events): array
         }
     }
     return ['complete' => $started && $ended, 'answered' => $first !== null, 'first' => $first,
-        'employee' => $employee, 'talk' => cdr_interval_seconds($intervals), 'talkKnown' => $talkKnown];
+        'employee' => $employee, 'employees' => array_values($employees),
+        'talk' => cdr_interval_seconds($intervals), 'talkKnown' => $talkKnown];
 }
 
 /** Queue hold time excludes IVR; use CONNECT's timestamp for time from call start. */
@@ -157,6 +160,12 @@ function cdr_apply_incoming_evidence(array &$call, array $events, ?array $queue)
             $call['dst'] = $employee;
             $call['dstName'] = "Доб. $employee";
         }
+        $participants = $call['_participants'] ?? [];
+        foreach ([$employee, ...($bridge['employees'] ?? []), $queue['agent'] ?? ''] as $possible) {
+            $possible = cdr_participant_agent((string) $possible);
+            if ($possible !== '') $participants[] = $possible;
+        }
+        $call['_participants'] = array_values(array_unique($participants));
         $first = $bridge['first'] ?? $queue['connectedAt'];
         $call['waitsec'] = max(0, (int) round($first - cdr_ts($call['calldate'])));
         $bridgeKnown = $bridge['answered'] && $bridge['talkKnown'];

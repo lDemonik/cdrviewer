@@ -64,6 +64,12 @@ fi
     echo "Архив не похож на CDRViewer: нет public/index.php или src/cdr.php" >&2
     exit 2
 }
+for required in src/auth.php src/access.php src/departments.php src/journal_access.php src/call_participants.php src/call_access.php; do
+    if [[ ! -f "$SRC/$required" ]]; then
+        echo "Архив неполный: отсутствует $required" >&2
+        exit 2
+    fi
+done
 echo "  OK: $SRC/public/index.php, $SRC/src/cdr.php"
 
 echo "== Синтаксис PHP в архиве (до применения)"

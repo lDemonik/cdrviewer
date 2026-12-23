@@ -1,11 +1,11 @@
 <?php
 declare(strict_types=1);
 
-require dirname(__DIR__) . '/src/cdr.php';
-require dirname(__DIR__) . '/src/ami.php';
-require dirname(__DIR__) . '/src/extensions.php';
-require dirname(__DIR__) . '/src/departments.php';
-require dirname(__DIR__) . '/src/access.php';
+require_once dirname(__DIR__) . '/src/cdr.php';
+require_once dirname(__DIR__) . '/src/ami.php';
+require_once dirname(__DIR__) . '/src/extensions.php';
+require_once dirname(__DIR__) . '/src/departments.php';
+require_once dirname(__DIR__) . '/src/access.php';
 
 if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'GET') {
     header('Allow: GET');
@@ -18,14 +18,45 @@ if ($_GET) {
     }
     $section = (string) $_GET['section'];
 }
-$needsMonitoring = cdr_access_requires('monitoring');
-$needsDirectory = cdr_access_requires('directory');
-$user = ($needsMonitoring || $needsDirectory) ? cdr_access_session_user() : null;
-$canMonitoring = !$needsMonitoring || $user !== null;
-$canDirectory = !$needsDirectory || $user !== null;
+try {
+    $store = cdr_operators_store();
+    $policy = cdr_operators_policy($store);
+} catch (Throwable $error) {
+    error_log('cdrviewer access: ' . $error->getMessage());
+    cdr_json(503, ['error' => 'Настройки доступа временно недоступны']);
+}
+$personal = ($policy['mode'] ?? 'standard') === 'personal';
+$scope = cdr_journal_scope_all();
+if ($personal) {
+    $user = cdr_access_session_user();
+    try {
+        $context = cdr_access_context_for_user($user);
+    } catch (Throwable $error) {
+        error_log('cdrviewer access: ' . $error->getMessage());
+        cdr_json(503, ['error' => 'Настройки доступа временно недоступны']);
+    }
+    $scope = $context['scope'];
+    $canMonitoring = $user !== null && ($scope['mode'] ?? 'none') !== 'none' && !empty($context['views']['monitoring']);
+    $canDirectory = !empty($context['views']['directory']);
+} else {
+    $user = null;
+    $needsMonitoring = cdr_access_requires('monitoring');
+    $needsDirectory = cdr_access_requires('directory');
+    $user = ($needsMonitoring || $needsDirectory) ? cdr_access_session_user() : null;
+    $canMonitoring = !$needsMonitoring || $user !== null;
+    $canDirectory = !$needsDirectory || $user !== null;
+    if ($user !== null) {
+        try {
+            $context = cdr_access_context_for_user($user);
+            $scope = $context['scope'];
+        } catch (Throwable) {
+            $scope = cdr_journal_scope_all();
+        }
+    }
+}
 if ($section === 'monitoring') {
     if (!$canMonitoring) {
-        cdr_json(401, ['error' => 'Раздел доступен после входа']);
+        cdr_json($personal ? 403 : 401, ['error' => 'Раздел доступен после входа']);
     }
     $mode = 'monitoring';
 } elseif ($section === 'directory') {
@@ -35,7 +66,7 @@ if ($section === 'monitoring') {
     $mode = 'directory';
 } else {
     if (!$canMonitoring && !$canDirectory) {
-        cdr_json(401, ['error' => 'Раздел доступен после входа']);
+        cdr_json($personal ? 403 : 401, ['error' => 'Раздел доступен после входа']);
     }
     $mode = $canMonitoring && $canDirectory ? 'both' : ($canMonitoring ? 'monitoring' : 'directory');
 }
@@ -47,6 +78,16 @@ if ($mode === 'directory') {
         $callable = array_fill_keys(is_array($internal['callbackExtensions'] ?? null) ? $internal['callbackExtensions'] : [], true);
         foreach ($extensions as &$item) {
             $item['dialable'] = isset($callable[(string) ($item['extension'] ?? '')]);
+            if ($personal) {
+                $allowed = $user !== null && cdr_scope_allows_extension($scope, (string) ($item['extension'] ?? ''));
+                if (!$allowed) {
+                    $item['online'] = null;
+                    $item['channelStatus'] = null;
+                    $item['statusVisible'] = false;
+                } else {
+                    $item['statusVisible'] = true;
+                }
+            }
         }
         unset($item);
         $result = [
@@ -83,6 +124,27 @@ try {
     }
 } catch (Throwable $error) {
     $queue['extensionsError'] = 'Нет свежих данных о внутренних абонентах';
+}
+if ($personal) {
+    if (is_array($queue['queues'])) {
+        $queue['queues'] = cdr_scope_filter_queues($queue['queues'], $scope);
+    }
+    if (is_array($queue['extensions'] ?? null)) {
+        if (!empty($scope['isAll']) || !empty($scope['isAdmin'])) {
+            // Full scope keeps the snapshot intact.
+        } else {
+            foreach ($queue['extensions'] as &$item) {
+                if (!cdr_scope_allows_extension($scope, (string) ($item['extension'] ?? ''))) {
+                    $item['online'] = null;
+                    $item['channelStatus'] = null;
+                    $item['statusVisible'] = false;
+                } else {
+                    $item['statusVisible'] = true;
+                }
+            }
+            unset($item);
+        }
+    }
 }
 if (is_array($queue['queues'])) {
     $queue['queues'] = cdr_queues_public($queue['queues']);

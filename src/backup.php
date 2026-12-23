@@ -13,7 +13,9 @@ const CDR_BACKUP_MAX_FILES = 500;
 const CDR_BACKUP_INDEX_FILE = '.cdrviewer-backups.json';
 const CDR_BACKUP_REQUIRED_APP = [
     'VERSION', 'public/index.php', 'src/cdr.php', 'src/settings.php', 'src/auth.php',
-    'src/backup.php', 'src/maintenance.php', 'src/release.php', 'resources/dashboard.html',
+    'src/access.php', 'src/departments.php', 'src/journal_access.php', 'src/call_participants.php',
+    'src/call_access.php', 'src/backup.php', 'src/maintenance.php', 'src/release.php',
+    'resources/dashboard.html',
 ];
 
 function cdr_backup_valid_filename(mixed $name): bool

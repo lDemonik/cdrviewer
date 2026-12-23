@@ -4,6 +4,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/auth.php';
 require_once __DIR__ . '/ami.php';
 require_once __DIR__ . '/extensions.php';
+require_once __DIR__ . '/access.php';
 
 /** Two ways to join a live conversation: listen silently or whisper to the employee only. */
 const CDR_MONITOR_MODES = ['listen', 'whisper'];
@@ -112,10 +113,20 @@ function cdr_monitor_throttle(string $login): bool
  * Dials the supervisor's own extension and starts ChanSpy on the employee channel the server resolved.
  * The browser never names a channel, so it cannot aim the spy at anything else.
  */
-function cdr_monitor_start(array $user, string $extension, string $mode): array
+function cdr_monitor_start(array $user, string $extension, string $mode, ?array $scope = null): array
 {
     if (!cdr_user_can_monitor($user)) {
         throw new DomainException('Прослушивание доступно только руководителю смены');
+    }
+    try {
+        $store = cdr_operators_store();
+        $policy = cdr_operators_policy($store);
+        if (($policy['mode'] ?? 'standard') === 'personal' && $scope === null) {
+            $stored = $store['users'][(string) ($user['login'] ?? '')] ?? null;
+            $scope = cdr_journal_scope_for_user($user, is_array($stored) ? $stored : null, $store);
+        }
+    } catch (Throwable) {
+        throw new DomainException('Настройки доступа временно недоступны');
     }
     if (!in_array($mode, CDR_MONITOR_MODES, true)) {
         throw new DomainException('Некорректный режим прослушивания');
@@ -129,6 +140,14 @@ function cdr_monitor_start(array $user, string $extension, string $mode): array
     }
     if ($extension === $own) {
         throw new DomainException('Нельзя прослушивать собственный номер');
+    }
+    if ($scope !== null) {
+        if (!empty($scope['isDenied']) || !cdr_scope_allows_extension($scope, $extension)) {
+            throw new DomainException('Сотрудник недоступен для вашего доступа');
+        }
+        if (empty($scope['canListen'])) {
+            throw new DomainException('Прослушивание недоступно');
+        }
     }
     // A queue member in a conversation is the common case; the subscriber list covers everyone else.
     // A broken subscriber list never widens the rule, it only leaves the queue answer in force.

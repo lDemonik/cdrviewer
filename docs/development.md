@@ -102,3 +102,11 @@ for f in install.sh deploy/*.sh; do bash -n "$f"; done
 
 Новые разовые `margin`/`padding`/`gap` не добавлять; для исключений
 использовать существующие плотные строки таблиц и компактные режимы.
+
+## Персональный доступ к журналу
+
+- `src/journal_access.php` — режимы, валидатор масок, структура правил и область доступа.
+- `src/call_participants.php`, `src/call_access.php` — подтверждённые участники логического звонка и единая проверка доступа к звонку/полям.
+- Правила хранятся в `data/operators.json` (`journalPolicy` и `journalAccess` у пользователей); переключатель режима меняется через действие `saveJournalMode`, права — через `saveUser`, предпросмотр — `previewJournalAccess`.
+- При активном персональном режиме повреждённые правила закрывают доступ, а не открывают журнал.
+- Тесты: `tests/journal_access.test.php`, `tests/journal_policy_api.test.php`, `tests/call_participants.test.php`, `tests/journal_access_ui.test.mjs`.

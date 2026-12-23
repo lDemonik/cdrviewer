@@ -7,18 +7,35 @@ require dirname(__DIR__) . '/src/access.php';
 if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'GET') {
     cdr_json(405, ['error' => 'Метод не поддерживается']);
 }
-// Calls (journal, call card, CSV export) and analytics have separate access switches.
-// CSV always exports calls, even when view=analytics is also present in the query.
 $isCsv = ($_GET['format'] ?? '') === 'csv';
-$accessSection = $isCsv ? 'calls' : (isset($_GET['call']) ? 'calls' : ((($_GET['view'] ?? '') === 'analytics') ? 'analytics' : 'calls'));
-cdr_access_guard($accessSection);
+$isAnalytics = ($_GET['view'] ?? '') === 'analytics' && !$isCsv;
+if ($isCsv && isset($_GET['call'])) {
+    cdr_json(400, ['error' => 'Нельзя одновременно запросить карточку звонка и CSV']);
+}
+$accessSection = $isCsv ? 'calls' : (isset($_GET['call']) ? 'calls' : ($isAnalytics ? 'analytics' : 'calls'));
+$user = cdr_access_guard($accessSection);
+try {
+    $context = cdr_access_context_for_user(is_array($user) ? $user : null);
+} catch (Throwable $error) {
+    error_log('cdrviewer access: ' . $error->getMessage());
+    cdr_json(503, ['error' => 'Настройки доступа временно недоступны']);
+}
+$scope = $context['scope'];
+$personal = ($context['policy']['mode'] ?? 'standard') === 'personal';
+if ($isAnalytics) {
+    if ($personal && empty($scope['isAll']) && empty($scope['isAdmin'])) {
+        cdr_json(403, ['error' => 'Общая аналитика недоступна для вашей области журнала']);
+    }
+} elseif (($scope['isDenied'] ?? false) || ($personal && ($scope['mode'] ?? 'none') === 'none')) {
+    cdr_json(403, ['error' => 'Журнал звонков недоступен']);
+}
 if (isset($_GET['call'])) {
     $id = (string) $_GET['call'];
     if (!preg_match('/^[\w.:-]{1,150}$/', $id)) {
         cdr_json(400, ['error' => 'Некорректный идентификатор звонка']);
     }
     try {
-        $history = cdr_history($id);
+        $history = cdr_history($id, $scope);
     } catch (Throwable $error) {
         error_log('cdrviewer: ' . $error->getMessage());
         cdr_json(500, ['error' => 'Не удалось получить историю звонка']);
@@ -53,13 +70,18 @@ if ($start >= $end) {
 // A year-long search reads every call twice in chunks; the default 30 s is not enough.
 set_time_limit(300);
 try {
-    if (($_GET['view'] ?? '') === 'analytics' && ($_GET['format'] ?? '') !== 'csv') {
+    if ($isAnalytics) {
         cdr_json(200, cdr_analytics($start, $end, $_GET));
     }
-    if (($_GET['format'] ?? '') === 'csv') {
-        cdr_export_csv($start, $end, $_GET, 'cdr-' . $from->format('Y-m-d') . '-' . $to->format('Y-m-d') . '.csv');
+    if ($isCsv) {
+        if (empty($scope['canExport'])) {
+            cdr_json(403, ['error' => 'Экспорт CSV недоступен']);
+        }
+        cdr_export_csv($start, $end, $_GET, 'cdr-' . $from->format('Y-m-d') . '-' . $to->format('Y-m-d') . '.csv', $scope);
     }
-    cdr_json(200, cdr_journal($start, $end, $_GET));
+    cdr_json(200, cdr_journal($start, $end, $_GET, $scope));
+} catch (DomainException $error) {
+    cdr_json(403, ['error' => $error->getMessage()]);
 } catch (InvalidArgumentException $error) {
     cdr_json(400, ['error' => $error->getMessage()]);
 } catch (Throwable $error) {

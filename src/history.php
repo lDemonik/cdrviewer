@@ -68,6 +68,7 @@ function cdr_enrich_calls(array &$calls, bool $light = false): void
             if (!$call['talkKnown']) $call['billsec'] = 0;
             // The queue outcome only arrives here, so the visible result is settled once and for all.
             $call['result'] = cdr_result_key($call);
+            cdr_participants_finalize($call);
             unset($call['historyIds'], $call['primaryUniqueid'], $call['dialedNumber']);
             unset($call);
         }
@@ -134,6 +135,7 @@ function cdr_enrich_calls_light(array &$calls): void
             }
             if (!$call['talkKnown']) $call['billsec'] = 0;
             $call['result'] = cdr_result_key($call);
+            cdr_participants_finalize($call);
             unset($call['historyIds'], $call['primaryUniqueid'], $call['dialedNumber']);
             unset($call);
         }
@@ -166,12 +168,25 @@ function cdr_hangup_text(array $channel, array $primary, bool $incoming): string
 }
 
 /** Builds the step-by-step story of one call from CDR, CEL and queue_log. */
-function cdr_history(string $id): ?array
+function cdr_history(string $id, ?array $scope = null): ?array
 {
+    $scope ??= cdr_journal_scope_all();
     $pdo = cdr_pdo();
     if (preg_match('/^cdr-(\d+)$/', $id, $match)) {
-        $statement = $pdo->prepare('SELECT * FROM cdr WHERE id = ?');
-        $statement->execute([(int) $match[1]]);
+        $find = $pdo->prepare('SELECT * FROM cdr WHERE id = ?');
+        $find->execute([(int) $match[1]]);
+        $row = $find->fetch();
+        if (!$row) return null;
+        if ($row['linkedid'] !== '') {
+            $statement = $pdo->prepare('SELECT * FROM cdr WHERE linkedid = ? ORDER BY calldate, id');
+            $statement->execute([$row['linkedid']]);
+        } elseif ($row['uniqueid'] !== '') {
+            $statement = $pdo->prepare("SELECT * FROM cdr WHERE linkedid = '' AND uniqueid = ? ORDER BY calldate, id");
+            $statement->execute([$row['uniqueid']]);
+        } else {
+            $statement = $pdo->prepare('SELECT * FROM cdr WHERE id = ?');
+            $statement->execute([(int) $row['id']]);
+        }
     } else {
         $statement = $pdo->prepare("SELECT * FROM cdr WHERE linkedid = ? OR (linkedid = '' AND uniqueid = ?) ORDER BY calldate, id");
         $statement->execute([$id, $id]);
@@ -183,13 +198,27 @@ function cdr_history(string $id): ?array
     $calls = [cdr_call($id, $legs)];
     cdr_enrich_calls($calls);
     $call = $calls[0];
+    if (!cdr_call_allowed($scope, $call)) {
+        return null;
+    }
+    if (!cdr_call_all_participants_allowed($scope, $call)) {
+        // A transfer across departments: do not expose the other participants' detailed history or shared comment.
+        $projected = cdr_call_project($scope, $call);
+        $projected['comment'] = '';
+        $projected['channel'] = '';
+        $projected['dstchannel'] = '';
+        return ['call' => $projected, 'steps' => [], 'recordings' => [],
+            'complete' => false, 'restricted' => true];
+    }
     $incoming = $call['direction'] === 'in';
 
     $recordings = [];
-    foreach ($legs as $leg) {
-        $path = cdr_recording_path($leg['recordingfile'], $leg['calldate']);
-        if ($path !== null && !isset($recordings[$path])) {
-            $recordings[$path] = ['id' => (int) $leg['id'], 'dstchannel' => $leg['dstchannel']];
+    if (!empty($scope['canListen'])) {
+        foreach ($legs as $leg) {
+            $path = cdr_recording_path($leg['recordingfile'], $leg['calldate']);
+            if ($path !== null && !isset($recordings[$path])) {
+                $recordings[$path] = ['id' => (int) $leg['id'], 'dstchannel' => $leg['dstchannel']];
+            }
         }
     }
     $recordings = array_values($recordings);
@@ -212,7 +241,8 @@ function cdr_history(string $id): ?array
         error_log('cdrviewer: call history unavailable: ' . $error->getMessage());
     }
     if (!$events) {
-        return ['call' => $call, 'steps' => [], 'recordings' => array_column($recordings, 'id'), 'complete' => false];
+        return ['call' => cdr_call_project($scope, $call), 'steps' => [],
+            'recordings' => array_column($recordings, 'id'), 'complete' => false];
     }
 
     $channels = [];
@@ -365,6 +395,10 @@ function cdr_history(string $id): ?array
     }
     $steps[] = ['kind' => 'end', 'start' => $primary['end'], 'end' => $primary['end'], 'title' => 'Звонок завершён',
         'details' => [cdr_hangup_text($primary, $primary, $incoming)]];
+    if (empty($scope['canListen'])) {
+        foreach ($steps as &$step) unset($step['recordingId']);
+        unset($step);
+    }
 
     $order = ['start' => 0, 'queue' => 1, 'ring' => 2, 'talk' => 3, 'transfer' => 4, 'end' => 5];
     // Start and end are pinned: queue_log stores whole seconds and may sort before the first CEL event.
@@ -379,7 +413,7 @@ function cdr_history(string $id): ?array
     }
     unset($step);
     return [
-        'call' => $call,
+        'call' => cdr_call_project($scope, $call),
         'steps' => $steps,
         'recordings' => array_values(array_map(fn ($r) => $r['id'], array_filter($recordings, fn ($r) => !in_array($r['id'], array_column($steps, 'recordingId'), true)))),
         'totals' => $incoming

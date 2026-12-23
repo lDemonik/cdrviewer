@@ -45,6 +45,8 @@ src/access.php
 src/ami.php
 src/auth.php
 src/backup.php
+src/call_access.php
+src/call_participants.php
 src/callback.php
 src/cdr.php
 src/departments.php
@@ -52,6 +54,7 @@ src/extensions.php
 src/filter_templates.php
 src/history.php
 src/incoming.php
+src/journal_access.php
 src/maintenance.php
 src/monitor.php
 src/release.php
@@ -65,6 +68,7 @@ tests/analytics_ui.test.mjs
 tests/auth.test.php
 tests/backup.test.php
 tests/cabinet_ui.test.mjs
+tests/call_participants.test.php
 tests/callback.test.php
 tests/callback_api.test.php
 tests/departments.test.php
@@ -83,7 +87,10 @@ tests/history.test.php
 tests/incoming.test.php
 tests/incoming_db.test.php
 tests/journal.test.php
+tests/journal_access.test.php
+tests/journal_access_ui.test.mjs
 tests/journal_period_ui.test.mjs
+tests/journal_policy_api.test.php
 tests/maintenance.test.php
 tests/maintenance_api.test.php
 tests/maintenance_deploy.test.mjs

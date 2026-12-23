@@ -336,3 +336,64 @@ function cdr_department_assign(string $extension, mixed $department, array $vali
         cdr_departments_write($departments, $assignments);
     });
 }
+
+/** Expands selected department ids with their descendants when requested. */
+function cdr_department_descendants(array $store, array $ids, bool $includeChildren): array
+{
+    $departments = $store['departments'] ?? [];
+    $result = [];
+    foreach ($ids as $id) {
+        $id = cdr_department_id($id);
+        if ($id === '' || !isset($departments[$id])) {
+            continue;
+        }
+        $result[$id] = true;
+        if (!$includeChildren) {
+            continue;
+        }
+        $changed = true;
+        while ($changed) {
+            $changed = false;
+            foreach ($departments as $childId => $item) {
+                $childId = (string) $childId;
+                $parent = (string) ($item['parent'] ?? '');
+                if (isset($result[$parent]) && !isset($result[$childId])) {
+                    $result[$childId] = true;
+                    $changed = true;
+                }
+            }
+        }
+    }
+    return array_keys($result);
+}
+
+/** All assigned internal extensions of the selected departments. */
+function cdr_department_extensions(array $store, array $ids, bool $includeChildren): array
+{
+    $allowed = array_fill_keys(cdr_department_descendants($store, $ids, $includeChildren), true);
+    if (!$allowed) {
+        return [];
+    }
+    $extensions = [];
+    foreach ($store['assignments'] ?? [] as $extension => $department) {
+        $extension = (string) $extension;
+        $department = cdr_department_id($department);
+        if (isset($allowed[$department]) && preg_match('/^\d{2,5}$/D', $extension)) {
+            $extensions["ext:$extension"] = $extension;
+        }
+    }
+    return array_values($extensions);
+}
+
+/** Accounts whose journal rule references the department (for deletion warnings). */
+function cdr_department_access_dependencies(string $departmentId, array $users): array
+{
+    $logins = [];
+    foreach ($users as $login => $user) {
+        $access = is_array($user) && is_array($user['journalAccess'] ?? null) ? $user['journalAccess'] : null;
+        if ($access !== null && in_array($departmentId, array_map('strval', (array) ($access['departmentIds'] ?? [])), true)) {
+            $logins[] = (string) $login;
+        }
+    }
+    return $logins;
+}

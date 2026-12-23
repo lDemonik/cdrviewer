@@ -8,8 +8,8 @@
   <meta name="app-version" content="{{APP_VERSION}}">
   <title>CDRViewer · Журнал звонков</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='12' fill='%23123a33'/%3E%3Cpath d='M11 24v-8m6 14V10m6 17V13m6 10v-6' stroke='%238ae3ba' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="./assets/styles.css?v=20261221-50">
-  <script type="module" src="./assets/app.js?v=20261221-44"></script>
+  <link rel="stylesheet" href="./assets/styles.css?v=20261221-51">
+  <script type="module" src="./assets/app.js?v=20261221-45"></script>
 </head>
 <body data-view="calls" data-boot="pending">
   <svg class="icon-library" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -128,13 +128,29 @@
         </div>
         <section class="panel cabinet-admin" id="cabinet-admin" aria-labelledby="admin-title" hidden>
           <div class="queue-heading"><div><h2 id="admin-title">Управление кабинетами</h2><span class="queue-interval">привязка учётной записи к номеру Asterisk</span></div></div>
-          <div class="table-scroll"><table class="admin-table"><thead><tr><th>Логин</th><th>Название</th><th>Роль</th><th>Внутренний номер</th><th><span class="sr-only">Действия</span></th></tr></thead><tbody id="admin-users"></tbody></table></div>
+          <div class="table-scroll"><table class="admin-table"><thead><tr><th>Логин</th><th>Название</th><th>Роль</th><th>Внутренний номер</th><th>Журнал звонков</th><th><span class="sr-only">Действия</span></th></tr></thead><tbody id="admin-users"></tbody></table></div>
           <form id="user-form" class="user-form" autocomplete="off">
             <strong id="user-form-title">Новый кабинет</strong>
             <label>Логин<input name="login" required maxlength="32" pattern="[A-Za-z0-9._\-]{3,32}" title="От 3 до 32 латинских букв, цифр и знаков . _ -"></label>
             <label>Название<input name="name" required maxlength="80"></label>
             <label>Номер<select name="extension" id="user-extension"></select></label>
             <label>Роль<select name="role"><option value="operator">Оператор</option><option value="supervisor">Руководитель смены</option><option value="admin">Администратор</option></select></label>
+            <fieldset id="user-journal-access" class="journal-access-fields" hidden>
+              <legend>Доступ к журналу звонков</legend>
+              <label>Область<select id="user-journal-mode" name="journal_mode"><option value="none">Нет доступа</option><option value="own">Только свои звонки</option><option value="all">Все звонки</option><option value="departments">Выбранные отделы</option><option value="masks">По маске номеров</option><option value="combined">Отделы и маски</option></select></label>
+              <div id="user-journal-departments" class="journal-departments" hidden></div>
+              <label id="user-journal-children-row" hidden><input type="checkbox" id="user-journal-children" checked> Включать вложенные отделы</label>
+              <label id="user-journal-masks-row" hidden>Маски номеров<input id="user-journal-masks" name="journal_masks" placeholder="11XX, 21XX, 3001" autocomplete="off" maxlength="400"><small>X — одна цифра, * — продолжение в конце. Например: 11XX, 21XX, 3001</small></label>
+              <div class="journal-flags" id="user-journal-flags">
+                <label><input type="checkbox" id="user-journal-listen"> Прослушивание записей</label>
+                <label><input type="checkbox" id="user-journal-download"> Скачивание записей</label>
+                <label><input type="checkbox" id="user-journal-read-comments"> Чтение комментариев</label>
+                <label><input type="checkbox" id="user-journal-edit-comments"> Изменение комментариев</label>
+                <label><input type="checkbox" id="user-journal-export"> Экспорт CSV</label>
+              </div>
+              <div class="journal-preview-actions"><button type="button" class="text-button" id="user-journal-preview">Проверить доступ</button><span id="user-journal-preview-result" role="status"></span></div>
+              <p class="access-note" id="user-journal-warning" hidden></p>
+            </fieldset>
             <label><span id="user-password-label">Пароль</span><input name="password" type="password" minlength="4" maxlength="200" autocomplete="new-password" required></label>
             <button class="button primary" type="submit">Сохранить</button><button class="button" type="button" id="user-cancel" hidden>Отменить</button>
             <p class="queue-error" id="user-error" role="alert" hidden></p>
@@ -142,6 +158,19 @@
         </section>
         <section class="panel cabinet-admin access-admin" id="access-admin" aria-labelledby="access-admin-title" hidden>
           <div class="queue-heading"><div><h2 id="access-admin-title">Доступ к разделам</h2><span class="queue-interval">какие разделы скрыть до входа</span></div></div>
+          <form id="journal-policy-form" class="access-form journal-policy-form" autocomplete="off">
+            <p class="access-note">Режим прав журнала звонков. «Обычный» сохраняет прежние переключатели разделов. «Персональные права» требует входа в журнал, аналитику и мониторинг и применяет индивидуальные ограничения сотрудников.</p>
+            <div class="access-list">
+              <label class="access-row"><input type="radio" name="journal_policy_mode" value="standard" id="journal-policy-standard"><span class="access-copy"><strong>Обычный режим</strong><small>Разделы открываются по переключателям ниже</small></span></label>
+              <label class="access-row"><input type="radio" name="journal_policy_mode" value="personal" id="journal-policy-personal"><span class="access-copy"><strong>Персональные права</strong><small>Журнал, аналитика и мониторинг только после входа; каждому кабинету назначается своя область</small></span></label>
+            </div>
+            <p class="access-note" id="journal-policy-note"></p>
+            <div class="access-footer">
+              <button class="button primary" type="submit" id="journal-policy-submit">Сохранить режим</button>
+              <span class="access-status" id="journal-policy-status" role="status"></span>
+              <p class="queue-error" id="journal-policy-error" role="alert" hidden></p>
+            </div>
+          </form>
           <form id="access-form" class="access-form" autocomplete="off">
             <p class="access-note">Отметьте разделы, которые нужно скрыть от гостей. Они откроются только после входа в личный кабинет; остальные останутся доступны всем. Личный кабинет и управление всегда требуют входа.</p>
             <div class="access-list" id="access-list">
@@ -229,12 +258,13 @@
         </section>
       </section>
       <section class="panel calls-panel" id="calls-panel" aria-label="Журнал звонков">
+        <p class="calls-access-note" id="calls-access-note" role="status" hidden></p>
         <form id="extra-filters" class="cdr-search" aria-label="Поиск в CDR">
           <div class="sf-grid" id="sf-grid"></div>
           <div class="sf-actions"><button type="submit" class="button primary">Искать</button><button type="button" id="reset-filters" class="button">Сбросить фильтр</button><span id="filters-dirty" class="filters-dirty" role="status" hidden>есть неприменённые изменения</span><label><input type="radio" name="mode" value="all" checked>По всем фильтрам</label><label><input type="radio" name="mode" value="any">По любому из фильтров</label><div class="sf-template-controls" id="filter-template-controls"><select id="filter-template" aria-label="Общие шаблоны фильтров"><option value="">Без шаблона</option></select><button type="button" id="delete-filter-template" class="text-button danger" hidden>Удалить</button><button type="button" id="save-filter-template" class="text-button" hidden>Сохранить шаблон</button></div></div>
         </form>
         <p id="search-summary" class="search-summary" role="status" hidden></p>
-        <div class="table-scroll"><table class="cdr-table"><thead><tr><th scope="col" rowspan="2"><button class="sort-button" data-sort="date">Дата и время <span id="sort-date">↓</span></button></th><th scope="col" rowspan="2">Статус</th><th scope="col" rowspan="2">Кто звонил</th><th scope="col" rowspan="2">Куда звонили</th><th scope="colgroup" colspan="2">Длительность</th><th scope="col" rowspan="2">Вх. канал</th><th scope="col" rowspan="2">Исх. канал</th><th scope="col" rowspan="2">Запись</th><th scope="col" rowspan="2">Комментарий</th><th scope="col" rowspan="2">Детали звонка</th></tr><tr><th scope="col">ожидание ответа</th><th scope="col"><button class="sort-button" data-sort="duration">обработка звонка <span id="sort-duration"></span></button></th></tr></thead><tbody id="calls-body"></tbody></table></div>
+        <div class="table-scroll"><table class="cdr-table"><thead><tr><th scope="col" rowspan="2"><button class="sort-button" data-sort="date">Дата и время <span id="sort-date">↓</span></button></th><th scope="col" rowspan="2">Статус</th><th scope="col" rowspan="2">Кто звонил</th><th scope="col" rowspan="2">Куда звонили</th><th scope="colgroup" colspan="2">Длительность</th><th scope="col" rowspan="2">Вх. канал</th><th scope="col" rowspan="2">Исх. канал</th><th scope="col" rowspan="2" data-col="recording">Запись</th><th scope="col" rowspan="2" data-col="comment">Комментарий</th><th scope="col" rowspan="2">Детали звонка</th></tr><tr><th scope="col">ожидание ответа</th><th scope="col"><button class="sort-button" data-sort="duration">обработка звонка <span id="sort-duration"></span></button></th></tr></thead><tbody id="calls-body"></tbody></table></div>
         <div id="empty-state" class="empty-state" hidden><span class="empty-icon"><svg><use href="#i-search"/></svg></span><h3>Звонков не найдено</h3><p>Попробуйте изменить период или условия поиска.</p><button class="button" id="empty-reset">Сбросить фильтры</button></div>
         <footer class="table-footer"><span id="page-summary" aria-live="polite"></span><div class="pagination"><button class="icon-button" id="prev-page" aria-label="Предыдущая страница"><svg class="rotate"><use href="#i-chevron"/></svg></button><span id="page-number">1 / 1</span><button class="icon-button" id="next-page" aria-label="Следующая страница"><svg><use href="#i-chevron"/></svg></button></div></footer>
       </section>

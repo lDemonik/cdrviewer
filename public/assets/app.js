@@ -1,4 +1,4 @@
-import { DIRECTIONS, QUEUE_STATUS, queueSummary, localDate, periodDates, duration, talkDurationLabel, escapeHtml as e, callResult, chainLabel } from './domain.js?v=20261221-44';
+import { DIRECTIONS, QUEUE_STATUS, queueSummary, localDate, periodDates, duration, talkDurationLabel, escapeHtml as e, callResult, chainLabel } from './domain.js?v=20261221-45';
 
 const $ = id => document.getElementById(id);
 const icon = (name, className = '') => `<svg class="${className}" aria-hidden="true"><use href="#i-${name}"/></svg>`;
@@ -78,6 +78,10 @@ async function load(showSummary = state.searched, keepQuery = false) {
     if (await handleUnauthorized(response, requestAccountSeq)) return;
     const data = await response.json().catch(() => ({}));
     if (token !== loadToken) return;
+    if (response.status === 403 && typeof loadAccount === 'function') {
+      await loadAccount();
+      throw new Error(data.error || 'Доступ к журналу ограничен');
+    }
     if (!response.ok || !Array.isArray(data.calls) || !data.summary) throw new Error(data.error || `Ошибка сервера (${response.status})`);
     calls = data.calls.map(normalize); journal = data; state.page = data.page; state.searched = showSummary;
     journalLoaded = true;
@@ -174,10 +178,20 @@ function render() {
   $('search-summary').hidden = !state.searched;
   $('search-summary').textContent = `Результат поиска: всего ${stats.total}, отвечено ${stats.answered}, без ответа ${stats.missed}. Время разговора: ${duration(stats.talk)}, средний разговор: ${duration(stats.average)}.${stats.unknownTalk ? ` Длительность неизвестна у ${stats.unknownTalk} отвеченных звонков, они исключены из среднего.` : ''}`;
   $('nav-count').textContent = journal.total;
-  if (state.view === 'calls') $('export').disabled = !journal.total;
+  if (state.view === 'calls') $('export').disabled = !journal.total || !journalCan('canExport');
+  const canListen = journalCan('canListen'), canDownload = journalCan('canDownload');
+  const canReadComments = journalCan('canReadComments'), canEditComments = journalCan('canEditComments');
   const size = journal.size, page = journal;
   $('calls-body').innerHTML = calls.map(call => {
     const status = callResult(call), chain = chainLabel(call);
+    const recording = call.recording && canListen
+      ? `<button class="recording-button" data-play="${e(call.recordingId)}" title="Прослушать" aria-label="Прослушать запись">${icon('play')}</button>${canDownload ? `<a class="recording-download" href="recording.php?id=${encodeURIComponent(call.recordingId)}&amp;download=1" aria-label="Скачать запись">${icon('download')}</a>` : ''}`
+      : '';
+    const comment = canReadComments
+      ? (canEditComments
+        ? `<button class="comment-edit${call.comment ? '' : ' comment-add'}" data-comment="${e(call.id)}" title="${call.comment ? 'Изменить комментарий' : 'Добавить комментарий'} (Enter — сохранить, Escape — отменить)">${call.comment ? e(call.comment) : '+ Добавить'}</button>`
+        : (call.comment ? `<span class="comment-readonly">${e(call.comment)}</span>` : '—'))
+      : '';
     return `<tr>
       <td class="date-cell">${e(call.calldate)}</td>
       <td><span class="status ${status.className}" title="${e(DIRECTIONS[call.direction])}"><i></i>${status.label}</span></td>
@@ -185,8 +199,8 @@ function render() {
       <td>${duration(call.waitsec)}</td><td>${call.talkKnown === false ? '—' : duration(call.billsec)}</td>
       <td class="channel-cell" title="${e(call.channel)}">${e(call.channel || '—')}</td>
       <td class="channel-cell" title="${e(call.dstchannel)}">${e(call.dstchannel || '—')}</td>
-      <td><span class="recording-actions${call.recording ? '' : ' empty'}">${call.recording ? `<button class="recording-button" data-play="${e(call.recordingId)}" title="Прослушать" aria-label="Прослушать запись">${icon('play')}</button><a class="recording-download" href="recording.php?id=${encodeURIComponent(call.recordingId)}&amp;download=1" aria-label="Скачать запись">${icon('download')}</a>` : '—'}</span></td>
-      <td class="comment-cell${call.comment ? '' : ' empty'}"><button class="comment-edit${call.comment ? '' : ' comment-add'}" data-comment="${e(call.id)}" title="${call.comment ? 'Изменить комментарий' : 'Добавить комментарий'} (Enter — сохранить, Escape — отменить)">${call.comment ? e(call.comment) : '+ Добавить'}</button></td>
+      <td data-col="recording">${recording ? `<span class="recording-actions">${recording}</span>` : '—'}</td>
+      <td data-col="comment" class="comment-cell${canReadComments && call.comment ? '' : ' empty'}">${comment}</td>
       <td class="card-cell"><button class="row-open${chain ? ' has-chain' : ''}" data-call="${e(call.id)}" title="${e(chain ? `Детали звонка: ${chain}` : 'Детали звонка')}" aria-label="Детали звонка ${e(call.calldate)}${chain ? `: ${e(chain)}` : ''}">${icon('card')}${chain ? '<span class="chain-dot"></span>' : ''}</button></td></tr>`;
   }).join('');
   syncPlayButtons();
@@ -675,7 +689,8 @@ function renderDirectory(extensions, query = '', filtered = false, departments =
   $('directory-body').innerHTML = shown.map(member => {
     const status = member.online === true ? (member.channelStatus === 'talking' ? 'busy' : 'ready')
       : member.online === false ? 'offline' : 'unknown';
-    const label = { ready: 'Свободен', busy: 'Занят', offline: 'Недоступен', unknown: 'Состояние неизвестно' }[status];
+    const label = member.statusVisible === false ? 'Статус недоступен'
+      : { ready: 'Свободен', busy: 'Занят', offline: 'Недоступен', unknown: 'Состояние неизвестно' }[status];
     const named = member.name && member.name !== member.extension;
     const current = String(member.departmentId ?? '').trim();
     // Everyone sees the department; only an administrator can change it from the card.
@@ -794,7 +809,8 @@ function setView(view) {
   $('page-description').textContent = descriptions[view] || 'Каждый разговор — часть общей картины. Все звонки в одном месте.';
   $('monitoring-view').hidden = view !== 'monitoring'; $('analytics-view').hidden = view !== 'analytics'; $('calls-panel').hidden = view !== 'calls';
   $('cabinet-view').hidden = view !== 'cabinet'; $('directory-view').hidden = view !== 'directory'; $('locked-view').hidden = view !== 'locked';
-  $('export').hidden = view === 'cabinet' || view === 'directory' || view === 'monitoring' || view === 'locked';
+  $('export').hidden = view === 'cabinet' || view === 'directory' || view === 'monitoring' || view === 'locked'
+    || (typeof journalCan === 'function' && !journalCan('canExport'));
   $('refresh').hidden = view === 'locked';
   $('date-error').hidden = view !== 'calls' || !$('date-from').value || !$('date-to').value || $('date-from').value <= $('date-to').value;
   document.querySelectorAll('.nav [data-view]').forEach(button => {
@@ -904,6 +920,7 @@ function openPlayer(button) {
   if (id !== playingId) { player.src = `recording.php?id=${encodeURIComponent(id)}`; playingId = id; }
   $('mini-player-title').textContent = call ? `${call.calldate} · ${call.src} → ${call.dst}` : 'Запись разговора';
   $('mini-download').href = `recording.php?id=${encodeURIComponent(id)}&download=1`;
+  $('mini-download').hidden = !journalCan('canDownload');
   $('mini-player').hidden = false; placePlayer(button);
   pauseCallAudio();
   player.play().catch(() => { toast('Не удалось воспроизвести запись'); syncPlayButtons(); });
@@ -919,10 +936,11 @@ function pauseCallAudio() {
   document.querySelectorAll('[data-call-audio]').forEach(audio => audio.pause());
 }
 function callRecording(id, title = 'Запись разговора') {
+  if (!journalCan('canListen')) return '';
   const url = `recording.php?id=${encodeURIComponent(id)}`;
   return `<section class="audio-panel"><div><strong>${icon('headphones')}${e(title)}</strong></div>
     <audio data-call-audio controls preload="metadata" src="${e(url)}" aria-label="${e(title)}"></audio>
-    <a class="text-button" href="${e(url)}&amp;download=1">${icon('download')}Скачать запись</a></section>`;
+    ${journalCan('canDownload') ? `<a class="text-button" href="${e(url)}&amp;download=1">${icon('download')}Скачать запись</a>` : ''}</section>`;
 }
 function renderCall(call, history = null, message = 'Загрузка этапов звонка…') {
   const status = callResult(call), chain = chainLabel(call);
@@ -944,8 +962,8 @@ function renderCall(call, history = null, message = 'Загрузка этапо
     <section class="call-history" aria-label="Этапы звонка"><h3>Этапы звонка</h3>
       ${timeline}${!history?.complete ? `<p class="history-note" role="status">${e(history ? 'Подробная история недоступна для этого звонка. Показаны данные CDR.' : message)}</p>` : '<p class="history-note">Очередь и вызов сотрудникам могут идти одновременно, их время не суммируется</p>'}</section>
     ${recordings.map(id => callRecording(id, history?.complete ? 'Общая запись звонка' : 'Запись разговора')).join('')}
-    ${!recordings.length && !steps.some(step => step.recordingId != null) ? '<div class="no-audio">Аудиозапись для этого звонка отсутствует</div>' : ''}
-    ${call.comment ? `<p class="call-date">Комментарий в CDR: ${e(call.comment)}</p>` : ''}
+    ${!recordings.length && !steps.some(step => step.recordingId != null) && journalCan('canListen') ? '<div class="no-audio">Аудиозапись для этого звонка отсутствует</div>' : ''}
+    ${call.comment && journalCan('canReadComments') ? `<p class="call-date">Комментарий в CDR: ${e(call.comment)}</p>` : ''}
     <details class="technical-details"><summary>Технические данные CDR</summary><dl><dt>id</dt><dd>${call.cdrId}</dd><dt>linkedid</dt><dd>${e(call.linkedid)}</dd><dt>uniqueid</dt><dd>${e(call.uniqueid)}</dd><dt>channel</dt><dd>${e(call.channel)}</dd><dt>dstchannel</dt><dd>${e(call.dstchannel || '—')}</dd><dt>disposition CDR</dt><dd>${e(call.disposition)}</dd><dt>billsec CDR (ответ АТС)</dt><dd>${call.cdrBillsec ?? call.billsec}</dd><dt>Записей CDR</dt><dd>${call.legs}</dd></dl></details>`;
   document.querySelectorAll('[data-call-audio]').forEach(audio => audio.addEventListener('play', () => {
     player.pause();
@@ -964,6 +982,13 @@ async function showCall(id) {
   try {
     const response = await fetch(`api.php?${new URLSearchParams({ call: id })}`, { signal: controller.signal, headers: { Accept: 'application/json' } });
     const history = await response.json().catch(() => ({}));
+    if (response.status === 403 || response.status === 404) {
+      if (controller.signal.aborted) return;
+      if ($('call-dialog').open) $('call-dialog').close();
+      if (response.status === 403 && typeof loadAccount === 'function') loadAccount();
+      toast(history.error || 'Звонок недоступен');
+      return;
+    }
     if (!response.ok || !history.call || !Array.isArray(history.steps) || !Array.isArray(history.recordings)) throw new Error(history.error || 'Не удалось загрузить историю звонка');
     if (controller.signal.aborted || !$('call-dialog').open) return;
     pauseCallAudio();
@@ -978,6 +1003,7 @@ async function showCall(id) {
 }
 
 function editComment(button) {
+  if (!journalCan('canEditComments')) return;
   const call = calls.find(item => item.id === button.dataset.comment);
   if (!call) return;
   const input = document.createElement('input');
@@ -994,7 +1020,7 @@ function editComment(button) {
     input.onblur = null; input.disabled = true;
     try {
       const response = await fetch('comment.php', {
-        method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CDRViewer': '1' },
+        method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CDRViewer': '1', 'X-CSRF-Token': account.csrf || '' },
         body: JSON.stringify({ id: call.cdrId, comment: input.value }),
       });
       const data = await response.json();
@@ -1026,12 +1052,12 @@ function filterCell({ kind, field, label }) {
   return `<label><input type="checkbox" name="${field}_neg" value="1">Не</label><select id="f-${field}" name="${field}" aria-label="${label}">${options(OPTIONS[field])}</select>`;
 }
 $('sf-grid').innerHTML = '<div class="sf-head">Сортировка</div><div class="sf-head">Фильтры</div>'
-  + FILTER_ROWS.map(row => `<div class="sf-row"${row.extra ? ' data-extra hidden' : ''}><div class="sf-sort">${row.sort ? `<label><input type="radio" name="sort_field" value="${row.sort}"${row.sort === 'date' ? ' checked' : ''}>${row.label}</label>` : `<span>${row.label}</span>`}</div><div class="sf-filter">${filterCell(row)}</div></div>`).join('')
-  + `<div class="sf-row"><div class="sf-sort"><select name="sort_order" aria-label="Порядок сортировки"><option value="desc">по убыванию</option><option value="asc">по возрастанию</option></select></div><div class="sf-filter"><label>Строк на странице <select id="page-size" name="size">${PAGE_SIZES.map(size => `<option${size === 100 ? ' selected' : ''}>${size}</option>`).join('')}</select></label><label><input id="recorded-only" name="recorded" value="1" type="checkbox">Только с записью</label></div></div>`
+  + FILTER_ROWS.map(row => `<div class="sf-row" data-filter-row="${row.field || row.kind}"${row.extra ? ' data-extra hidden' : ''}><div class="sf-sort">${row.sort ? `<label><input type="radio" name="sort_field" value="${row.sort}"${row.sort === 'date' ? ' checked' : ''}>${row.label}</label>` : `<span>${row.label}</span>`}</div><div class="sf-filter">${filterCell(row)}</div></div>`).join('')
+  + `<div class="sf-row" data-filter-row="recorded"><div class="sf-sort"><select name="sort_order" aria-label="Порядок сортировки"><option value="desc">по убыванию</option><option value="asc">по возрастанию</option></select></div><div class="sf-filter"><label>Строк на странице <select id="page-size" name="size">${PAGE_SIZES.map(size => `<option${size === 100 ? ' selected' : ''}>${size}</option>`).join('')}</select></label><label><input id="recorded-only" name="recorded" value="1" type="checkbox">Только с записью</label></div></div>`
   + '<div class="sf-row"><div class="sf-sort"></div><div class="sf-filter"><button type="button" class="text-button more-filters" id="more-filters" aria-expanded="false">Дополнительные фильтры</button><span class="filter-count" id="filter-count" title="Заполнено дополнительных фильтров" hidden></span></div></div>';
 
 function toggleExtra(open) {
-  document.querySelectorAll('#sf-grid [data-extra]').forEach(row => { row.hidden = !open; });
+  document.querySelectorAll('#sf-grid [data-extra]').forEach(row => { row.hidden = !open || row.dataset.rightHidden === '1'; });
   $('more-filters').setAttribute('aria-expanded', String(open));
   $('more-filters').textContent = open ? 'Скрыть дополнительные фильтры' : 'Дополнительные фильтры';
   if ($('extra-filters').querySelector('[name=sort_field]:checked')?.closest('[hidden]')) {
@@ -1130,10 +1156,13 @@ $('directory-body').addEventListener('change', async event => {
 });
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) { stopQueue(); stopCabinet(); stopDirectory(); stopAnalytics(); }
-  else if (state.view === 'monitoring') loadQueue();
-  else if (state.view === 'cabinet') loadCabinet();
-  else if (state.view === 'directory') loadDirectory();
-  else if (state.view === 'analytics') loadAnalytics();
+  else {
+    if (typeof loadAccount === 'function') loadAccount();
+    if (state.view === 'monitoring') loadQueue();
+    else if (state.view === 'cabinet') loadCabinet();
+    else if (state.view === 'directory') loadDirectory();
+    else if (state.view === 'analytics') loadAnalytics();
+  }
 });
 window.addEventListener('pagehide', () => { stopQueue(); stopCabinet(); stopDirectory(); stopAnalytics(); });
 $('calls-body').onclick = event => {
@@ -1189,6 +1218,7 @@ let filterTemplates = [];
 let cabinetTimer, cabinetController, cabinetData = null, cabinetUsersKey = '', departmentAdminKey = '', accessAdminKey = '', accessAdminBase = null, cabinetSeq = 0, accessSaveSeq = 0, accountSeq = 0, loginMode = 'login';
 let accessDirty = false, accessSaving = false;
 let booted = false;
+let journalPolicyDirty = false, journalPolicySaving = false, journalEditorDirty = false, journalEditorBaseRevision = 0, journalPreviewSeq = 0;
 const ACCESS_VIEWS = ['calls', 'monitoring', 'analytics', 'directory'];
 
 function normalizeAccount(data = {}) {
@@ -1199,13 +1229,21 @@ function validAccessMap(access) {
   return access !== null && typeof access === 'object' && !Array.isArray(access)
     && ACCESS_VIEWS.every(section => typeof access[section] === 'boolean');
 }
+function validJournalProfile(journal) {
+  return journal !== undefined && (journal === null || (typeof journal === 'object' && !Array.isArray(journal)
+    && typeof journal.policyMode === 'string'
+    && typeof journal.mode === 'string'
+    && typeof journal.label === 'string'
+    && typeof journal.revision === 'string'));
+}
 function validUserPayload(user) {
   return user !== null && typeof user === 'object' && !Array.isArray(user)
     && typeof user.login === 'string' && user.login !== ''
     && typeof user.name === 'string' && user.name !== ''
     && typeof user.extension === 'string'
     && typeof user.admin === 'boolean'
-    && (user.role === undefined || typeof user.role === 'string');
+    && (user.role === undefined || typeof user.role === 'string')
+    && validJournalProfile(user.journal);
 }
 function validAccountPayload(data) {
   return data !== null && typeof data === 'object' && !Array.isArray(data)
@@ -1215,15 +1253,29 @@ function validAccountPayload(data) {
 function sectionProtected(section) {
   return Boolean(account.access?.[section]);
 }
+function journalProfile() {
+  const journal = account.user?.journal;
+  return journal && journal.policyMode === 'personal' ? journal : null;
+}
+function journalCan(action) {
+  const journal = journalProfile();
+  return !journal || Boolean(journal[action]);
+}
 function sectionAllowed(section) {
   if (section === 'cabinet') return Boolean(account.user);
+  const journal = journalProfile();
+  if (journal) {
+    if (section === 'calls') return Boolean(journal.canView) && journal.mode !== 'none';
+    if (section === 'analytics') return Boolean(journal.canViewAnalytics);
+    if (section === 'monitoring') return Boolean(journal.canViewMonitoring);
+  }
   return !sectionProtected(section) || Boolean(account.user);
 }
 function accessibleViews() {
   return ACCESS_VIEWS.filter(sectionAllowed);
 }
 function fallbackView() {
-  return accessibleViews()[0] || 'locked';
+  return accessibleViews()[0] || (account.user ? 'cabinet' : 'locked');
 }
 function currentViewAllowed(view) {
   if (view === 'locked') return accessibleViews().length === 0;
@@ -1291,6 +1343,24 @@ function invalidateJournal() {
   calls = []; journal = EMPTY_JOURNAL;
 }
 
+/** Drops all journal, card, audio and analytics data after a rights or account change. */
+function invalidateAccessData() {
+  if (typeof invalidateJournal === 'function') invalidateJournal();
+  lastQuery = ''; state.page = 1; state.searched = false;
+  analytics = EMPTY_ANALYTICS; if (typeof analyticsToken === 'number') analyticsToken += 1;
+  filterTemplates = [];
+  if (typeof historyController !== 'undefined') historyController?.abort();
+  const audio = typeof player !== 'undefined' ? player : null;
+  if (audio) { audio.pause(); audio.removeAttribute('src'); audio.load?.(); }
+  const mini = $('mini-player'); if (mini) mini.hidden = true;
+  const download = $('mini-download'); if (download) download.href = '#';
+  const dialog = $('call-dialog'); if (dialog && dialog.open) dialog.close();
+  const details = $('call-details'); if (details) details.innerHTML = '';
+  if (typeof renderFilterTemplates === 'function') renderFilterTemplates();
+  if (typeof applyJournalRightsUI === 'function') applyJournalRightsUI();
+  if (typeof render === 'function') render();
+}
+
 function clearCabinetState() {
   cabinetData = null;
   cabinetUsersKey = ''; departmentAdminKey = ''; accessAdminKey = ''; accessAdminBase = null;
@@ -1343,8 +1413,11 @@ async function loadAccount() {
     if (attempt !== accountSeq) return 'stale';
     const previousLogin = account.user?.login || null;
     const previousAccess = JSON.stringify(account.access || {});
+    const previousJournal = JSON.stringify(account.user?.journal || null);
     account = normalizeAccount(data);
     const changedUser = (account.user?.login || null) !== previousLogin;
+    const changedJournal = previousJournal !== JSON.stringify(account.user?.journal || null);
+    if (typeof invalidateAccessData === 'function' && (changedUser || changedJournal)) invalidateAccessData();
     if (typeof invalidateJournal === 'function'
       && (changedUser || previousAccess !== JSON.stringify(account.access || {}))) invalidateJournal();
     if (changedUser && typeof resetCabinetView === 'function') resetCabinetView();
@@ -1377,8 +1450,43 @@ function renderAccount() {
   });
   if ((typeof booted === 'undefined' || booted) && !currentViewAllowed(state.view)
     && !(state.view === 'locked' && account.user)) setView(fallbackView());
+  const journal = typeof journalProfile === 'function' ? journalProfile() : null;
+  const note = $('calls-access-note');
+  if (note) {
+    if (journal && !account.user?.admin && journal.mode !== 'all' && journal.mode !== 'none') {
+      note.hidden = false;
+      if (journal.mode === 'own') {
+        note.textContent = `Доступны только ваши звонки${account.user?.extension ? ` · внутренний номер ${account.user.extension}` : ''}`;
+      } else if (journal.mode === 'masks') {
+        note.textContent = `Доступный журнал: ${journal.label}`;
+      } else {
+        note.textContent = `Доступный журнал: ${journal.label}`;
+      }
+    } else { note.hidden = true; note.textContent = ''; }
+  }
+  if (typeof applyJournalRightsUI === 'function') applyJournalRightsUI();
   // Signing in as an administrator adds department selects to the already loaded book.
   if (state.view === 'directory' && directoryExtensions.length) refreshDirectoryView();
+}
+
+function applyJournalRightsUI() {
+  const can = action => typeof journalCan === 'function' ? journalCan(action) : true;
+  const canReadComments = can('canReadComments');
+  const canListen = can('canListen');
+  const setRow = (selector, allowed) => {
+    const row = document.querySelector?.(selector);
+    if (!row) return;
+    row.dataset.rightHidden = allowed ? '' : '1';
+    if (!allowed) row.hidden = true; else if (!row.hasAttribute?.('data-extra')) row.hidden = false;
+    row.querySelectorAll?.('input,select,button').forEach(control => { control.disabled = !allowed; if (!allowed && (control.type === 'checkbox' || control.type === 'radio')) control.checked = false; });
+  };
+  setRow('[data-filter-row="userfield"]', canReadComments);
+  setRow('[data-filter-row="recorded"]', canListen);
+  const exportButton = $('export');
+  if (exportButton && typeof state !== 'undefined' && state.view === 'calls') {
+    exportButton.disabled = !can('canExport') || !journal.total;
+    exportButton.hidden = !can('canExport');
+  }
 }
 
 function renderFilterTemplates(preferred = '') {
@@ -1638,8 +1746,15 @@ function renderAdmin(data) {
   cabinetUsersKey = key;
   const names = Object.fromEntries((data.extensions || []).map(item => [item.extension, item.name]));
   const roleLabel = user => user.role === 'admin' ? 'Администратор' : (user.role === 'supervisor' ? 'Руководитель смены' : 'Оператор');
-  $('admin-users').innerHTML = data.users.map(user => `<tr><td>${e(user.login)}</td><td>${e(user.name)}</td><td>${e(roleLabel(user))}</td><td>${user.extension ? `${e(user.extension)}${names[user.extension] ? ` · ${e(names[user.extension])}` : ''}` : '—'}</td><td class="admin-actions"><button type="button" class="text-button" data-edit-user="${e(user.login)}">Изменить</button>${user.login === 'admin' ? '' : `<button type="button" class="text-button danger" data-delete-user="${e(user.login)}">Удалить</button>`}</td></tr>`).join('');
+  const journalLabel = user => user.journalLabel || (user.admin ? 'Все звонки' : 'Нет доступа');
+  $('admin-users').innerHTML = data.users.map(user => `<tr><td>${e(user.login)}</td><td>${e(user.name)}</td><td>${e(roleLabel(user))}</td><td>${user.extension ? `${e(user.extension)}${names[user.extension] ? ` · ${e(names[user.extension])}` : ''}` : '—'}</td><td>${e(journalLabel(user))}${user.journalError ? ' · ошибка' : ''}</td><td class="admin-actions"><button type="button" class="text-button" data-edit-user="${e(user.login)}">Изменить</button>${user.login === 'admin' ? '' : `<button type="button" class="text-button danger" data-delete-user="${e(user.login)}">Удалить</button>`}</td></tr>`).join('');
   if (!$('user-form').contains(document.activeElement)) fillExtensions($('user-extension').value);
+  const journalBox = $('user-journal-access');
+  if (journalBox && !$('user-form').dataset.login && !journalEditorDirty) {
+    const personal = typeof cabinetData !== 'undefined' && cabinetData?.journalPolicy?.mode === 'personal';
+    journalBox.hidden = !personal;
+    if (personal && typeof resetJournalAccessForm === 'function') resetJournalAccessForm(null);
+  }
 }
 
 function fillExtensions(selected = '') {
@@ -1665,6 +1780,122 @@ function resetUserForm(user = null) {
   role.disabled = user?.login === 'admin';
   role.title = role.disabled ? 'У администратора роль всегда администратора' : '';
   fillExtensions(user?.extension || '');
+  if (typeof resetJournalAccessForm === 'function') resetJournalAccessForm(user);
+}
+
+function journalAccessEmpty(mode = 'none') {
+  return { mode, departmentIds: [], includeChildren: true, masks: [],
+    canListen: false, canDownload: false, canReadComments: false, canEditComments: false, canExport: false };
+}
+
+function resetJournalAccessForm(user = null) {
+  const box = $('user-journal-access');
+  if (!box) return;
+  const personal = typeof cabinetData !== 'undefined' && cabinetData?.journalPolicy?.mode === 'personal';
+  box.hidden = !personal;
+  journalEditorDirty = false;
+  journalEditorBaseRevision = Number(user?.journalRevision || 0);
+  if (!personal) return;
+  const access = user?.journalAccess || journalAccessEmpty('none');
+  const mode = $('user-journal-mode');
+  if (mode) mode.value = access.mode || 'none';
+  const children = $('user-journal-children');
+  if (children) children.checked = access.includeChildren !== false;
+  const masks = $('user-journal-masks');
+  if (masks) masks.value = Array.isArray(access.masks) ? access.masks.join(', ') : '';
+  const flags = { 'user-journal-listen': 'canListen', 'user-journal-download': 'canDownload',
+    'user-journal-read-comments': 'canReadComments', 'user-journal-edit-comments': 'canEditComments',
+    'user-journal-export': 'canExport' };
+  for (const [id, key] of Object.entries(flags)) {
+    const input = $(id); if (input) input.checked = Boolean(access[key]);
+  }
+  const selected = new Set(Array.isArray(access.departmentIds) ? access.departmentIds.map(String) : []);
+  box.dataset.departmentIds = JSON.stringify([...selected]);
+  renderJournalAccessFields();
+  clearJournalPreview();
+}
+
+function renderJournalDepartmentOptions() {
+  const container = $('user-journal-departments');
+  if (!container) return;
+  const selected = new Set();
+  try { JSON.parse($('user-journal-access')?.dataset?.departmentIds || '[]').forEach(id => selected.add(String(id))); } catch { /* ignore */ }
+  const departments = Array.isArray(cabinetData?.departments) ? cabinetData.departments : [];
+  const tree = typeof departmentTree === 'function' ? departmentTree(departments) : departments;
+  container.innerHTML = tree.length
+    ? tree.map(item => `<label style="padding-left:${item.depth * 16}px"><input type="checkbox" data-journal-department value="${e(item.id)}"${selected.has(String(item.id)) ? ' checked' : ''}>${e(item.name)}</label>`).join('')
+    : '<span class="access-note">Отделов пока нет</span>';
+}
+
+function renderJournalAccessFields() {
+  const box = $('user-journal-access');
+  if (!box) return;
+  const modeSelect = $('user-journal-mode');
+  const mode = modeSelect ? modeSelect.value : 'none';
+  const usesDepartments = mode === 'departments' || mode === 'combined';
+  const usesMasks = mode === 'masks' || mode === 'combined';
+  const departments = $('user-journal-departments');
+  const childrenRow = $('user-journal-children-row');
+  const masksRow = $('user-journal-masks-row');
+  if (departments) { departments.hidden = !usesDepartments; if (usesDepartments) renderJournalDepartmentOptions(); }
+  if (childrenRow) childrenRow.hidden = !usesDepartments;
+  if (masksRow) masksRow.hidden = !usesMasks;
+  const listen = $('user-journal-listen'), download = $('user-journal-download');
+  const read = $('user-journal-read-comments'), edit = $('user-journal-edit-comments');
+  if (listen && download) {
+    download.disabled = !listen.checked;
+    if (!listen.checked) download.checked = false;
+  }
+  if (read && edit) {
+    edit.disabled = !read.checked;
+    if (!read.checked) edit.checked = false;
+  }
+  const preview = $('user-journal-preview');
+  if (preview) preview.disabled = mode === 'none';
+}
+
+function readJournalAccessForm() {
+  const box = $('user-journal-access');
+  const mode = $('user-journal-mode')?.value || 'none';
+  const departmentIds = box
+    ? [...box.querySelectorAll('[data-journal-department]:checked')].map(input => input.value)
+    : [];
+  const masks = String($('user-journal-masks')?.value || '').split(/[\s,;]+/).map(item => item.trim()).filter(Boolean);
+  const flag = id => Boolean($(id)?.checked);
+  return { mode, departmentIds, includeChildren: Boolean($('user-journal-children')?.checked), masks,
+    canListen: flag('user-journal-listen'), canDownload: flag('user-journal-download'),
+    canReadComments: flag('user-journal-read-comments'), canEditComments: flag('user-journal-edit-comments'),
+    canExport: flag('user-journal-export') };
+}
+
+function clearJournalPreview() {
+  const result = $('user-journal-preview-result'); if (result) result.textContent = '';
+  const warning = $('user-journal-warning'); if (warning) { warning.hidden = true; warning.textContent = ''; }
+  journalPreviewSeq = (typeof journalPreviewSeq === 'number' ? journalPreviewSeq : 0) + 1;
+}
+
+async function previewJournalAccess() {
+  const result = $('user-journal-preview-result'), warning = $('user-journal-warning');
+  const sequence = (typeof journalPreviewSeq === 'number' ? journalPreviewSeq : 0) + 1;
+  journalPreviewSeq = sequence;
+  if (result) result.textContent = 'Проверяем…';
+  if (warning) { warning.hidden = true; warning.textContent = ''; }
+  try {
+    const data = await cabinetPost('previewJournalAccess', {
+      extension: $('user-extension')?.value || '',
+      journalAccess: readJournalAccessForm(),
+    });
+    if (sequence !== journalPreviewSeq) return;
+    if (result) result.textContent = `Подходит абонентов: ${data.matchedCount || 0}`;
+    if (warning && Array.isArray(data.warnings) && data.warnings.length) {
+      warning.textContent = data.warnings.join(' ');
+      warning.hidden = false;
+    }
+  } catch (error) {
+    if (sequence !== journalPreviewSeq) return;
+    if (result) result.textContent = '';
+    if (warning) { warning.textContent = error instanceof TypeError ? 'Сервер недоступен' : error.message; warning.hidden = false; }
+  }
 }
 
 function syncAccessRow(input) {
@@ -1675,14 +1906,34 @@ function syncAccessRow(input) {
   if (state) state.textContent = on ? 'Только после входа' : 'Открыт всем';
 }
 
+function renderJournalPolicy(data) {
+  const form = $('journal-policy-form');
+  if (!form) return;
+  const policy = data?.journalPolicy;
+  if (!policy) { form.hidden = true; return; }
+  form.hidden = false;
+  if (journalPolicyDirty || journalPolicySaving) return;
+  const mode = policy.mode === 'personal' ? 'personal' : 'standard';
+  const standard = $('journal-policy-standard'), personal = $('journal-policy-personal');
+  if (standard) standard.checked = mode === 'standard';
+  if (personal) personal.checked = mode === 'personal';
+  const note = $('journal-policy-note');
+  if (note) note.textContent = mode === 'personal'
+    ? 'Журнал, общая аналитика и мониторинг требуют входа. Управление отдельными областями — в таблице кабинетов.'
+    : 'Действуют переключатели разделов ниже; персональные правила сохраняются, но не применяются.';
+  const status = $('journal-policy-status'); if (status) status.textContent = '';
+  const error = $('journal-policy-error'); if (error) error.hidden = true;
+}
+
 function renderAccessAdmin(data) {
   const panel = $('access-admin');
   if (!panel) return;
   panel.hidden = !data?.user?.admin;
   if (!data?.user?.admin) return;
+  if (typeof renderJournalPolicy === 'function') renderJournalPolicy(data);
   // Background cabinet polls must not overwrite switches the administrator is editing or saving.
   if ((typeof accessDirty !== 'undefined' && accessDirty) || (typeof accessSaving !== 'undefined' && accessSaving)) return;
-  const access = data.access || account.access || {};
+  const access = data.configuredAccess || data.access || account.access || {};
   const key = JSON.stringify(access);
   if (key === accessAdminKey) return;
   accessAdminKey = key;
@@ -1754,11 +2005,14 @@ async function loadCabinet() {
       throw new Error('Сервер вернул некорректные настройки доступа');
     }
     const previousLogin = account.user?.login || null;
+    const previousJournal = JSON.stringify(account.user?.journal || null);
     const changedUser = (data.user.login || null) !== previousLogin;
+    const changedJournal = previousJournal !== JSON.stringify(data.user.journal || null);
     const accessChanged = data.access !== undefined && JSON.stringify(data.access) !== JSON.stringify(account.access || {});
     if (changedUser || accessChanged) {
       if (typeof invalidateJournal === 'function') invalidateJournal();
     }
+    if ((changedUser || changedJournal) && typeof invalidateAccessData === 'function') invalidateAccessData();
     if (changedUser) {
       accountSeq += 1;
       if (typeof clearCabinetState === 'function') clearCabinetState();
@@ -1932,7 +2186,10 @@ $('access-form').onsubmit = async event => {
     // A poll that started while this POST was in flight must not override the saved result.
     if (typeof cabinetSeq === 'number') cabinetSeq += 1;
     account.access = data.access;
-    if (cabinetData) cabinetData.access = account.access;
+    if (cabinetData) {
+      cabinetData.access = account.access;
+      if (data.configuredAccess && typeof data.configuredAccess === 'object') cabinetData.configuredAccess = data.configuredAccess;
+    }
     accessDirty = false;
     accessSaving = false;
     accessAdminKey = '';
@@ -1996,13 +2253,64 @@ $('user-form').onsubmit = async event => {
   event.preventDefault();
   const form = $('user-form').elements, create = !$('user-form').dataset.login;
   $('user-error').hidden = true;
+  const payload = { create, login: form.login.value, name: form.name.value, extension: form.extension.value, role: form.role.value, password: form.password.value };
+  const journalBox = $('user-journal-access');
+  if (journalBox && !journalBox.hidden) {
+    payload.journalAccess = readJournalAccessForm();
+    if (!create) payload.expectedJournalRevision = journalEditorBaseRevision;
+  }
   try {
-    await cabinetPost('saveUser', { create, login: form.login.value, name: form.name.value, extension: form.extension.value, role: form.role.value, password: form.password.value });
+    await cabinetPost('saveUser', payload);
+    journalEditorDirty = false;
     toast(create ? 'Кабинет создан' : 'Кабинет сохранён'); resetUserForm(); refreshCabinet();
   } catch (error) {
     $('user-error').textContent = error instanceof TypeError ? 'Сервер недоступен' : error.message; $('user-error').hidden = false;
   }
 };
+$('user-journal-mode')?.addEventListener('change', () => { journalEditorDirty = true; clearJournalPreview(); renderJournalAccessFields(); });
+$('user-journal-children')?.addEventListener('change', () => { journalEditorDirty = true; clearJournalPreview(); });
+$('user-journal-masks')?.addEventListener('input', () => { journalEditorDirty = true; clearJournalPreview(); });
+$('user-journal-departments')?.addEventListener('change', () => {
+  journalEditorDirty = true;
+  const box = $('user-journal-access');
+  if (box) box.dataset.departmentIds = JSON.stringify([...box.querySelectorAll('[data-journal-department]:checked')].map(input => input.value));
+  clearJournalPreview();
+});
+['user-journal-listen', 'user-journal-download', 'user-journal-read-comments', 'user-journal-edit-comments', 'user-journal-export'].forEach(id => {
+  $(id)?.addEventListener('change', () => { journalEditorDirty = true; renderJournalAccessFields(); clearJournalPreview(); });
+});
+$('user-journal-preview')?.addEventListener('click', () => previewJournalAccess());
+$('journal-policy-form')?.addEventListener('change', () => {
+  journalPolicyDirty = true;
+  const status = $('journal-policy-status'); if (status) status.textContent = 'Есть изменения — нажмите «Сохранить режим»';
+});
+$('journal-policy-form') && ($('journal-policy-form').onsubmit = async event => {
+  event.preventDefault();
+  if (journalPolicySaving) return;
+  const error = $('journal-policy-error'), status = $('journal-policy-status'), submit = $('journal-policy-submit');
+  if (error) error.hidden = true; if (status) status.textContent = '';
+  const selected = document.querySelector('input[name="journal_policy_mode"]:checked');
+  const mode = selected?.value === 'personal' ? 'personal' : 'standard';
+  const current = cabinetData?.journalPolicy?.mode === 'personal' ? 'personal' : 'standard';
+  if (mode === current) { journalPolicyDirty = false; if (status) status.textContent = 'Изменений нет'; return; }
+  const message = mode === 'personal'
+    ? 'Включить персональные права? Журнал, аналитика и мониторинг станут доступны только после входа. Всем существующим сотрудникам будет назначен полный доступ к журналу; затем его можно ограничить в карточке каждого кабинета.'
+    : 'Отключить персональные права? Ограничения перестанут применяться, разделы вернутся к обычным переключателям, некоторые данные могут стать доступны гостям.';
+  if (!confirm(message)) return;
+  journalPolicySaving = true; if (submit) submit.disabled = true;
+  try {
+    const data = await cabinetPost('saveJournalMode', { mode,
+      expectedRevision: Number(cabinetData?.journalPolicy?.revision || 0) });
+    journalPolicyDirty = false;
+    if (cabinetData) cabinetData.journalPolicy = data.journalPolicy;
+    if (status) status.textContent = 'Сохранено';
+    toast('Режим доступа к журналу сохранён');
+    await loadAccount();
+    refreshCabinet();
+  } catch (failure) {
+    if (error) { error.textContent = failure instanceof TypeError ? 'Сервер недоступен' : failure.message; error.hidden = false; }
+  } finally { journalPolicySaving = false; if (submit) submit.disabled = false; }
+});
 let maintenanceState = emptyMaintenanceState();
 
 function emptyMaintenanceState() {

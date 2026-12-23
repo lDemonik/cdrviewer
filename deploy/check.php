@@ -64,6 +64,7 @@ section('Файлы и настройки');
 require $root . '/src/cdr.php';
 require $root . '/src/extensions.php';
 require $root . '/src/auth.php';
+require_once $root . '/src/access.php';
 require_once $root . '/src/maintenance.php';
 $isRoot = $user === 'root';
 foreach (['src', 'public', 'deploy'] as $dir) {
@@ -106,6 +107,40 @@ if ($public !== false && str_starts_with((realpath($data) ?: $data) . '/', "$pub
 } else {
     fail("каталог данных $data отсутствует или недоступен на запись",
         "install -d -o root -g $webGroup -m 770 $data");
+}
+
+section('Персональный доступ к журналу');
+try {
+    $operators = cdr_operators_store();
+    $policy = cdr_operators_policy($operators);
+    if (!$policy['initialized']) {
+        info('обычный режим доступа (персональные права не активировались)');
+    } else {
+        info('режим: ' . ($policy['mode'] === 'personal' ? 'персональные права' : 'обычный') . ', ревизия ' . $policy['revision']);
+        $counts = array_fill_keys(['none', 'own', 'all', 'departments', 'masks', 'combined', 'error'], 0);
+        $invalid = 0;
+        foreach ($operators['users'] as $login => $item) {
+            $role = (string) $login === 'admin' ? 'admin' : cdr_user_role($item);
+            if ($role === 'admin') continue;
+            $parsed = cdr_journal_access_parse($item['journalAccess'] ?? null, (string) $item['extension']);
+            if (!$parsed['ok']) { $invalid++; $counts['error']++; continue; }
+            $access = $parsed['access'];
+            if ($access['mode'] === 'own' && $item['extension'] === '') $invalid++;
+            $counts[$access['mode']] = ($counts[$access['mode']] ?? 0) + 1;
+        }
+        info('кабинеты по областям: нет доступа ' . $counts['none'] . ', свои ' . $counts['own']
+            . ', все ' . $counts['all'] . ', отделы ' . $counts['departments']
+            . ', маски ' . $counts['masks'] . ', отделы и маски ' . $counts['combined']);
+        if ($policy['mode'] === 'personal') {
+            if ($invalid > 0) fail("некорректные персональные правила: $invalid", 'исправьте настройки в личном кабинете администратора');
+            else ok('персональные правила корректны');
+            $sections = cdr_access_settings_strict();
+            if (!$sections['calls']) fail('в персональном режиме журнал не защищён от гостей', 'включите персональные права заново или проверьте access.json');
+            else ok('журнал требует входа');
+        }
+    }
+} catch (Throwable $error) {
+    fail('хранилище операторов или политики повреждено: ' . short($error), 'восстановите operators.json из резервной копии');
 }
 
 section('Резервные копии и обслуживание');
@@ -364,6 +399,10 @@ if ($url === '') {
         [$status, $contentType] = $get($path);
         $apiPath = in_array($path, ['/queue.php'], true) || str_starts_with($path, '/api.php');
         $okStatus = $apiPath ? in_array($status, [200, 401, 403, 503], true) : $status === 200;
+        if ($apiPath && isset($policy) && ($policy['mode'] ?? 'standard') === 'personal' && str_starts_with($path, '/api.php')
+            && in_array($status, [200], true)) {
+            $okStatus = false;
+        }
         $okType = $type === 'javascript'
             ? ($contentType === '' || stripos($contentType, 'javascript') !== false)
             : ($status === 401 || $status === 403 || str_starts_with($contentType, $type));

@@ -1,23 +1,63 @@
 <?php
 declare(strict_types=1);
 
-require dirname(__DIR__) . '/src/cdr.php';
-require dirname(__DIR__) . '/src/ami.php';
-require dirname(__DIR__) . '/src/extensions.php';
-require dirname(__DIR__) . '/src/auth.php';
-require dirname(__DIR__) . '/src/access.php';
-require dirname(__DIR__) . '/src/departments.php';
-require dirname(__DIR__) . '/src/monitor.php';
+require_once dirname(__DIR__) . '/src/cdr.php';
+require_once dirname(__DIR__) . '/src/ami.php';
+require_once dirname(__DIR__) . '/src/extensions.php';
+require_once dirname(__DIR__) . '/src/auth.php';
+require_once dirname(__DIR__) . '/src/access.php';
+require_once dirname(__DIR__) . '/src/departments.php';
+require_once dirname(__DIR__) . '/src/monitor.php';
 require_once dirname(__DIR__) . '/src/callback.php';
-require dirname(__DIR__) . '/src/filter_templates.php';
+require_once dirname(__DIR__) . '/src/filter_templates.php';
 require_once dirname(__DIR__) . '/src/maintenance.php';
 require_once dirname(__DIR__) . '/src/backup.php';
 require_once dirname(__DIR__) . '/src/release.php';
 
+function cabinet_user_profile(array $context): ?array
+{
+    $user = $context['user'];
+    if (!is_array($user)) return null;
+    $scope = $context['scope'];
+    $personal = ($context['policy']['mode'] ?? 'standard') === 'personal';
+    $label = CDR_JOURNAL_MODES['all'];
+    if ($personal && empty($user['admin'])) {
+        $parsed = cdr_journal_access_parse($context['storedUser']['journalAccess'] ?? null,
+            (string) ($user['extension'] ?? ''));
+        $label = $parsed['ok'] ? cdr_journal_access_label($parsed['access'], cdr_departments()) : 'Ошибка настройки';
+    }
+    $user['journal'] = [
+        'policyMode' => $personal ? 'personal' : 'standard',
+        'mode' => (string) ($scope['mode'] ?? 'all'),
+        'label' => $label,
+        'revision' => (string) ($scope['revision'] ?? ''),
+        'canView' => !empty($context['views']['calls']),
+        'canViewAnalytics' => !empty($context['views']['analytics']),
+        'canViewMonitoring' => !empty($context['views']['monitoring']),
+        'canListen' => !empty($scope['canListen']),
+        'canDownload' => !empty($scope['canDownload']),
+        'canReadComments' => !empty($scope['canReadComments']),
+        'canEditComments' => !empty($scope['canEditComments']),
+        'canExport' => !empty($scope['canExport']),
+    ];
+    return $user;
+}
+
+function cabinet_access_map(array $context): array
+{
+    $map = [];
+    foreach (array_keys(CDR_ACCESS_SECTIONS) as $section) {
+        $map[$section] = (bool) ($context['sections'][$section] ?? false);
+    }
+    return $map;
+}
+
 function cabinet_account(?array $user): array
 {
-    return ['setupRequired' => !cdr_users(), 'user' => $user, 'csrf' => $_SESSION['csrf'],
-        'access' => cdr_access_settings()];
+    $context = cdr_access_context_for_user($user);
+    $effective = ($context['policy']['mode'] ?? 'standard') === 'personal';
+    return ['setupRequired' => !cdr_users(), 'user' => cabinet_user_profile($context), 'csrf' => $_SESSION['csrf'],
+        'access' => $context['sections']];
 }
 
 /** Live states and names discovered from Asterisk; null when AMI is unavailable. */
@@ -43,7 +83,23 @@ try {
         if ($_GET === ['templates' => '1']) {
             cdr_access_guard('calls');
             cdr_session_release();
-            cdr_json(200, ['templates' => cdr_filter_templates($user['login'] ?? null)]);
+            try {
+                $context = cdr_access_context_for_user($user);
+            } catch (Throwable $error) {
+                error_log('cdrviewer access: ' . $error->getMessage());
+                cdr_json(503, ['error' => 'Настройки доступа временно недоступны']);
+            }
+            $personal = ($context['policy']['mode'] ?? 'standard') === 'personal';
+            $scope = $context['scope'];
+            if ($personal && (($scope['isDenied'] ?? false) || ($scope['mode'] ?? 'none') === 'none')) {
+                cdr_json(403, ['error' => 'Журнал звонков недоступен']);
+            }
+            $templates = cdr_filter_templates($user['login'] ?? null);
+            if ($personal && empty($scope['isAll']) && empty($scope['isAdmin'])) {
+                $templates = array_values(array_filter($templates,
+                    fn($item) => ($item['createdBy'] ?? null) === ($user['login'] ?? null)));
+            }
+            cdr_json(200, ['templates' => $templates]);
         }
         if (($_GET['stats'] ?? null) === '1') {
             if (!$user) {
@@ -74,8 +130,16 @@ try {
         }
         $csrf = $_SESSION['csrf'] ?? '';
         cdr_session_release();
+        try {
+            $context = cdr_access_context_for_user($user);
+        } catch (Throwable $error) {
+            error_log('cdrviewer access: ' . $error->getMessage());
+            cdr_json(503, ['error' => 'Настройки доступа временно недоступны']);
+        }
+        $personal = ($context['policy']['mode'] ?? 'standard') === 'personal';
+        $scope = $context['scope'];
         $extensions = cabinet_extensions();
-        $result = ['user' => $user, 'csrf' => $csrf, 'member' => null, 'queues' => null];
+        $result = ['user' => cabinet_user_profile($context), 'csrf' => $csrf, 'member' => null, 'queues' => null];
         try {
             $snapshot = cdr_queue_snapshot();
             $result['queues'] = $extensions ? cdr_queue_names($snapshot['queues'], $extensions) : $snapshot['queues'];
@@ -94,15 +158,22 @@ try {
         if ($result['queues'] !== null) {
             // The cabinet must never disclose queues or members that do not contain the signed-in extension.
             $result['queues'] = cdr_queues_for_extension($result['queues'], $user['extension'] ?? '');
+            if ($personal) {
+                $result['queues'] = cdr_scope_filter_queues($result['queues'], $scope, [$user['extension'] ?? '']);
+            }
             $result['queues'] = cdr_queues_public($result['queues']);
             $result['member'] = $result['member'] ? cdr_queues_public([['members' => [$result['member']]]])[0]['members'][0] : null;
         }
         if ($user['admin']) {
-            $result['users'] = array_map(fn($login, $item) => cdr_public_user((string) $login, $item),
-                array_keys(cdr_users()), cdr_users());
+            $allUsers = cdr_users();
+            $departments = cdr_departments();
+            $result['users'] = array_map(fn($login, $item) => cdr_admin_user((string) $login, $item, $departments),
+                array_keys($allUsers), $allUsers);
             $result['extensions'] = cdr_extensions_departments($extensions ?? []);
-            $result['departments'] = cdr_departments();
-            $result['access'] = cdr_access_settings();
+            $result['departments'] = $departments;
+            $result['access'] = $context['sections'];
+            $result['configuredAccess'] = cdr_access_settings();
+            $result['journalPolicy'] = $context['policy'];
         }
         cdr_json(200, $result);
     }
@@ -153,6 +224,14 @@ try {
     }
     // CSRF and the user are already checked; do not keep the session locked during AMI/database work.
     cdr_session_release();
+    try {
+        $context = cdr_access_context_for_user($user);
+    } catch (Throwable $error) {
+        error_log('cdrviewer access: ' . $error->getMessage());
+        cdr_json(503, ['error' => 'Настройки доступа временно недоступны']);
+    }
+    $personal = ($context['policy']['mode'] ?? 'standard') === 'personal';
+    $scope = $context['scope'];
     if ($action === 'pause') {
         if (!is_bool($data['paused'] ?? null)) {
             cdr_json(400, ['error' => 'Некорректный запрос']);
@@ -165,6 +244,18 @@ try {
         cdr_json(200, ['paused' => $data['paused']]);
     }
     if ($action === 'saveFilterTemplate') {
+        if ($personal) {
+            if (($scope['isDenied'] ?? false) || ($scope['mode'] ?? 'none') === 'none') {
+                cdr_json(403, ['error' => 'Журнал звонков недоступен']);
+            }
+            if (empty($scope['isAll']) && empty($scope['isAdmin'])) {
+                try {
+                    cdr_call_query_validate(is_array($data['filters'] ?? null) ? $data['filters'] : [], $scope);
+                } catch (DomainException $error) {
+                    cdr_json(403, ['error' => $error->getMessage()]);
+                }
+            }
+        }
         $template = cdr_filter_template_save($user['login'], $data['name'] ?? null, $data['filters'] ?? null);
         cdr_json(200, ['template' => $template]);
     }
@@ -173,10 +264,13 @@ try {
         if (!cdr_user_can_monitor($user)) {
             cdr_json(403, ['error' => 'Прослушивание доступно только руководителю смены']);
         }
+        if ($personal && (($scope['isDenied'] ?? false) || ($scope['mode'] ?? 'none') === 'none' || empty($scope['canListen']))) {
+            cdr_json(403, ['error' => 'Прослушивание недоступно']);
+        }
         if (!cdr_monitor_throttle($user['login'])) {
             cdr_json(429, ['error' => 'Слишком часто. Подождите пару секунд']);
         }
-        $started = cdr_monitor_start($user, (string) ($data['extension'] ?? ''), (string) ($data['mode'] ?? ''));
+        $started = cdr_monitor_start($user, (string) ($data['extension'] ?? ''), (string) ($data['mode'] ?? ''), $scope);
         cdr_json(200, $started);
     }
     if ($action === 'callExtension') {
@@ -186,6 +280,9 @@ try {
         cdr_json(202, cdr_callback_start($user, $data['extension'] ?? null));
     }
     if ($action === 'deleteFilterTemplate') {
+        if ($personal && (($scope['isDenied'] ?? false) || ($scope['mode'] ?? 'none') === 'none')) {
+            cdr_json(403, ['error' => 'Журнал звонков недоступен']);
+        }
         cdr_filter_template_delete($user['login'], $data['id'] ?? null);
         cdr_json(200, ['deleted' => true]);
     }
@@ -219,11 +316,20 @@ try {
         cdr_json(200, cdr_release_check());
     }
     if ($action === 'saveUser') {
-        $extensions = cabinet_extensions();
-        if ($extensions === null) {
-            cdr_json(503, ['error' => 'Список абонентов Asterisk временно недоступен']);
+        $login = strtolower(is_string($data['login'] ?? null) ? trim($data['login']) : '');
+        $newExtension = is_string($data['extension'] ?? null) ? $data['extension'] : '';
+        $existingUser = cdr_users()[$login] ?? null;
+        $needsAmi = $newExtension !== '' && (!$existingUser || $existingUser['extension'] !== $newExtension);
+        $extensionList = null;
+        if ($needsAmi) {
+            $extensions = cabinet_extensions();
+            if ($extensions === null) {
+                cdr_json(503, ['error' => 'Список абонентов Asterisk временно недоступен']);
+            }
+            $extensionList = array_column($extensions, 'extension');
         }
-        $saved = cdr_user_save($data, array_column($extensions, 'extension'));
+        $departmentIds = array_column(cdr_departments(), 'id');
+        $saved = cdr_user_save($data, $extensionList, $departmentIds);
         cdr_json(200, ['user' => $saved]);
     }
     if ($action === 'deleteUser') {
@@ -239,8 +345,80 @@ try {
         cdr_json(200, ['deleted' => true, 'departments' => cdr_departments()]);
     }
     if ($action === 'saveAccess') {
-        $access = cdr_access_save($data['sections'] ?? null);
-        cdr_json(200, ['access' => $access]);
+        $saved = cdr_access_save($data['sections'] ?? null);
+        try {
+            $fresh = cdr_access_context_for_user($user);
+            $effective = $fresh['sections'];
+        } catch (Throwable) {
+            $effective = $saved;
+        }
+        cdr_json(200, ['access' => $effective, 'configuredAccess' => $saved]);
+    }
+    if ($action === 'saveJournalMode') {
+        $mode = is_string($data['mode'] ?? null) ? $data['mode'] : '';
+        $expected = $data['expectedRevision'] ?? null;
+        if (!is_int($expected) || $expected < 0) {
+            cdr_json(400, ['error' => 'Некорректная версия настроек режима']);
+        }
+        try {
+            $changed = cdr_access_change_mode($mode, $expected);
+        } catch (CdrAccessConflictException $error) {
+            cdr_json(409, ['error' => $error->getMessage()]);
+        }
+        cdr_json(200, ['journalPolicy' => $changed['policy'], 'migratedUsers' => $changed['migratedUsers']]);
+    }
+    if ($action === 'previewJournalAccess') {
+        $extension = is_string($data['extension'] ?? null) ? trim($data['extension']) : '';
+        $departments = cdr_departments();
+        $departmentIds = array_column($departments, 'id');
+        try {
+            $access = cdr_journal_access_normalize($data['journalAccess'] ?? null, $extension, $departmentIds);
+        } catch (DomainException $error) {
+            cdr_json(422, ['error' => $error->getMessage()]);
+        }
+        $snapshot = cabinet_extensions();
+        $snapshotAvailable = $snapshot !== null;
+        $extensions = $snapshot ? cdr_extensions_departments($snapshot) : [];
+        $store = ['journalPolicy' => ['version' => 1, 'mode' => 'personal', 'revision' => 1], 'users' => []];
+        $fakeUser = ['login' => 'preview', 'admin' => false, 'role' => 'operator', 'extension' => $extension];
+        $fakeStored = ['extension' => $extension, 'journalAccess' => $access];
+        $scope = cdr_journal_scope_for_user($fakeUser, $fakeStored, $store);
+        $matched = [];
+        foreach ($extensions as $item) {
+            $ext = (string) ($item['extension'] ?? '');
+            if (cdr_scope_allows_extension($scope, $ext)) {
+                $matched[] = ['extension' => $ext, 'name' => (string) ($item['name'] ?? ''),
+                    'departmentId' => (string) ($item['departmentId'] ?? '')];
+            }
+        }
+        $warnings = [];
+        if (!$matched) $warnings[] = 'Под правило не попадает ни один абонент из текущего списка.';
+        if (!$snapshotAvailable) $warnings[] = 'Список абонентов Asterisk временно недоступен; предпросмотр неполный.';
+        if (in_array($access['mode'], ['departments', 'combined'], true)) {
+            foreach ($access['departmentIds'] as $id) {
+                if (!in_array($id, $departmentIds, true)) $warnings[] = 'Выбранный отдел не найден (возможно, удалён).';
+                else {
+                    $hasMembers = false;
+                    foreach ($extensions as $item) {
+                        if ((string) ($item['departmentId'] ?? '') === $id) { $hasMembers = true; break; }
+                    }
+                    if (!$hasMembers) $warnings[] = 'Один из выбранных отделов пуст.';
+                }
+            }
+        }
+        $masks = $access['masks'];
+        for ($i = 0; $i < count($masks); $i++) {
+            for ($j = 0; $j < count($masks); $j++) {
+                if ($i === $j) continue;
+                $a = $masks[$i]; $b = $masks[$j];
+                if (str_ends_with($b, '*') && !str_ends_with($a, '*') && str_starts_with($a, substr($b, 0, -1))) {
+                    $warnings[] = "Маска {$a} входит в {$b}.";
+                }
+            }
+        }
+        cdr_json(200, ['mode' => $access['mode'], 'label' => cdr_journal_access_label($access, $departments),
+            'matchedCount' => count($matched), 'extensions' => $matched,
+            'warnings' => array_values(array_unique($warnings)), 'snapshotAvailable' => $snapshotAvailable]);
     }
     if ($action === 'assignDepartment') {
         $extensions = cabinet_extensions();

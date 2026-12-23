@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/settings.php';
 require_once __DIR__ . '/history.php';
+require_once __DIR__ . '/call_access.php';
 
 function cdr_config(): array
 {
@@ -212,8 +213,29 @@ function cdr_call(string $key, array $legs, bool $light = false): array
     }
     $billsec = $answered ? (int) $primary['billsec'] : 0;
 
+    $seed = [];
+    $rungList = [];
+    foreach ($legs as $leg) {
+        $rungExt = cdr_channel_extension((string) ($leg['dstchannel'] ?? ''));
+        if ($rungExt !== '') $rungList[$rungExt] = $rungExt;
+    }
+    if ($direction === 'out') {
+        cdr_participant_add($seed, $srcExtension);
+    } elseif ($direction === 'internal') {
+        cdr_participant_add($seed, $srcExtension);
+        cdr_participant_add($seed, cdr_is_extension((string) $first['dst']) ? (string) $first['dst'] : '');
+    } elseif ($direction === 'in' && $answered) {
+        cdr_participant_add($seed, $dstExtension);
+    }
+    foreach ($legs as $leg) {
+        if (($leg['disposition'] ?? '') !== 'ANSWERED') continue;
+        if ($direction !== 'in') cdr_participant_add($seed, cdr_channel_extension((string) ($leg['channel'] ?? '')));
+        cdr_participant_add($seed, cdr_channel_extension((string) ($leg['dstchannel'] ?? '')));
+    }
     $call = [
         'id' => $key,
+        '_participants' => array_values($seed),
+        '_rung' => array_values($rungList),
         'cdrId' => (int) $primary['id'],
         'calldate' => $first['calldate'],
         'direction' => $direction,
@@ -467,9 +489,11 @@ const CDR_DIRECTION_LABELS = ['in' => 'Входящий', 'out' => 'Исходя
 const CDR_CSV_HEADER = ['ID', 'Дата', 'Время', 'Направление', 'Откуда', 'Куда', 'Сотрудник', 'Статус', 'Разговор, сек.', 'Комментарий'];
 
 /** Validated SQL plan for one journal search; shared by listing, analytics and CSV. */
-function cdr_plan(DateTimeImmutable $start, DateTimeImmutable $end, array $query = []): array
+function cdr_plan(DateTimeImmutable $start, DateTimeImmutable $end, array $query = [], ?array $scope = null): array
 {
+    $scope ??= cdr_journal_scope_all();
     cdr_filters($query); // Validate every control, including the computed ones.
+    cdr_call_query_validate($query, $scope);
     [$filter, $filterParams] = cdr_prefilter($query);
     // CLIEval channels come from CLI commands on the PBX, not from calls.
     $period = "calldate >= ? AND calldate < ? AND channel NOT LIKE 'CLIEval/%'";
@@ -484,7 +508,7 @@ function cdr_plan(DateTimeImmutable $start, DateTimeImmutable $end, array $query
         $params = [...$periodParams, ...$periodParams, ...$filterParams, ...$filterParams];
     }
     return ['where' => $where, 'params' => $params, 'query' => $query,
-        'recorded' => ($query['recorded'] ?? '') === '1'];
+        'recorded' => ($query['recorded'] ?? '') === '1', 'scope' => $scope];
 }
 
 /** Distinct call keys of the plan and the columns that identify their legs; the legs stay in the database. */
@@ -552,8 +576,11 @@ function cdr_load_calls(array $plan, array $keys, bool $light = false): array
 /** Yields matching calls as [call, key kinds] in bounded chunks, so memory does not grow with the period. */
 function cdr_matching_calls(array $plan, int $chunk = 500, bool $light = false): Generator
 {
+    $scope = $plan['scope'] ?? cdr_journal_scope_all();
     foreach (array_chunk(cdr_plan_keys($plan), $chunk, true) as $keys) {
         foreach (cdr_load_calls($plan, $keys, $light) as $call) {
+            if (!cdr_call_allowed($scope, $call)) continue;
+            $call = cdr_call_project($scope, $call);
             if (!cdr_matches_call($call, $plan['query'], $plan['recorded'])) continue;
             yield [$call, $keys[$call['id']] ?? CDR_KEY_LINKED];
         }
@@ -561,10 +588,10 @@ function cdr_matching_calls(array $plan, int $chunk = 500, bool $light = false):
 }
 
 /** All matching calls in date order; meant for tests and small periods. */
-function cdr_calls(DateTimeImmutable $start, DateTimeImmutable $end, array $query = []): array
+function cdr_calls(DateTimeImmutable $start, DateTimeImmutable $end, array $query = [], ?array $scope = null): array
 {
     $calls = [];
-    foreach (cdr_matching_calls(cdr_plan($start, $end, $query)) as [$call]) {
+    foreach (cdr_matching_calls(cdr_plan($start, $end, $query, $scope)) as [$call]) {
         $calls[] = $call;
     }
     usort($calls, fn($a, $b) => [$a['calldate'], $a['cdrId']] <=> [$b['calldate'], $b['cdrId']]);
@@ -647,7 +674,13 @@ function cdr_calls_for(array $plan, array $entries): array
 {
     $keys = [];
     foreach ($entries as [, $id, $kinds]) $keys[$id] = $kinds;
-    $byId = array_column(cdr_load_calls($plan, $keys), null, 'id');
+    $scope = $plan['scope'] ?? cdr_journal_scope_all();
+    $byId = [];
+    foreach (cdr_load_calls($plan, $keys) as $call) {
+        if (cdr_call_allowed($scope, $call)) {
+            $byId[$call['id']] = cdr_call_project($scope, $call);
+        }
+    }
     return array_values(array_filter(array_map(fn($entry) => $byId[$entry[1]] ?? null, $entries)));
 }
 
@@ -664,10 +697,10 @@ function cdr_page_options(array $query): array
     return [$size, $page];
 }
 
-function cdr_journal(DateTimeImmutable $start, DateTimeImmutable $end, array $query): array
+function cdr_journal(DateTimeImmutable $start, DateTimeImmutable $end, array $query, ?array $scope = null): array
 {
     [$size, $page] = cdr_page_options($query);
-    $plan = cdr_plan($start, $end, $query);
+    $plan = cdr_plan($start, $end, $query, $scope);
     [$index, $summary] = cdr_index($plan, ...cdr_sort_options($query));
     $pages = max(1, (int) ceil(count($index) / $size));
     $page = min($page, $pages);
@@ -1199,28 +1232,40 @@ function cdr_csv_cell(mixed $value): string
     return '"' . str_replace('"', '""', $text) . '"';
 }
 
-function cdr_csv_row(array $call): string
+function cdr_csv_header(?array $scope = null): array
 {
-    return implode(';', array_map('cdr_csv_cell', [$call['id'], substr($call['calldate'], 0, 10),
+    $scope ??= cdr_journal_scope_all();
+    $header = CDR_CSV_HEADER;
+    if (empty($scope['canReadComments'])) array_pop($header);
+    return $header;
+}
+
+function cdr_csv_row(array $call, ?array $scope = null): string
+{
+    $scope ??= cdr_journal_scope_all();
+    $cells = [$call['id'], substr($call['calldate'], 0, 10),
         substr($call['calldate'], 11, 5), CDR_DIRECTION_LABELS[$call['direction']] ?? '', $call['src'], $call['dst'],
-        $call['operator'], cdr_result_label($call), ($call['talkKnown'] ?? true) === false ? '' : $call['billsec'],
-        $call['comment']]));
+        $call['operator'], cdr_result_label($call), ($call['talkKnown'] ?? true) === false ? '' : $call['billsec']];
+    if (!empty($scope['canReadComments'])) $cells[] = $call['comment'];
+    return implode(';', array_map('cdr_csv_cell', $cells));
 }
 
 /** Sends every matching call as CSV in chunks; headers go out only after the search has succeeded. */
-function cdr_export_csv(DateTimeImmutable $start, DateTimeImmutable $end, array $query, string $name): never
+function cdr_export_csv(DateTimeImmutable $start, DateTimeImmutable $end, array $query, string $name,
+    ?array $scope = null): never
 {
-    $plan = cdr_plan($start, $end, $query);
+    $scope ??= cdr_journal_scope_all();
+    $plan = cdr_plan($start, $end, $query, $scope);
     [$index] = cdr_index($plan, ...cdr_sort_options($query));
     header('Content-Type: text/csv; charset=utf-8');
     header('Content-Disposition: attachment; filename="' . $name . '"');
     header('Cache-Control: no-store');
     header('X-Content-Type-Options: nosniff');
     header('X-CDR-Count: ' . count($index));
-    echo "\u{FEFF}" . implode(';', array_map('cdr_csv_cell', CDR_CSV_HEADER));
+    echo "\u{FEFF}" . implode(';', array_map('cdr_csv_cell', cdr_csv_header($scope)));
     foreach (array_chunk($index, 500) as $entries) {
         foreach (cdr_calls_for($plan, $entries) as $call) {
-            echo "\r\n" . cdr_csv_row($call);
+            echo "\r\n" . cdr_csv_row($call, $scope);
         }
         flush();
     }
@@ -1298,7 +1343,7 @@ function cdr_matches_call(array $call, array $query, bool $recorded = false): bo
     return !$conditions || (($query['mode'] ?? 'all') === 'any'
         ? in_array(true, $conditions, true) : !in_array(false, $conditions, true));
 }
-function cdr_send_file(string $path, bool $download): never
+function cdr_send_file(string $path, bool $download, bool $noStore = false): never
 {
     $size = (int) filesize($path);
     $start = 0;
@@ -1308,7 +1353,7 @@ function cdr_send_file(string $path, bool $download): never
     header('Content-Type: ' . ($types[strtolower(pathinfo($path, PATHINFO_EXTENSION))] ?? 'application/octet-stream'));
     header('Content-Disposition: ' . ($download ? 'attachment' : 'inline') . "; filename=\"$name\"");
     header('Accept-Ranges: bytes');
-    header('Cache-Control: private, max-age=3600');
+    header('Cache-Control: ' . ($noStore ? 'no-store' : 'private, max-age=3600'));
     header('X-Content-Type-Options: nosniff');
     if (isset($_SERVER['HTTP_RANGE'])) {
         if (!preg_match('/^bytes=(\d*)-(\d*)$/', $_SERVER['HTTP_RANGE'], $match) || $match[1] . $match[2] === '') {

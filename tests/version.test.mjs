@@ -8,7 +8,7 @@ const dashboard = readFileSync(new URL('../resources/dashboard.html', import.met
 const index = readFileSync(new URL('../public/index.php', import.meta.url), 'utf8');
 
 test('application version is stored in VERSION and kept in sync', () => {
-  assert.match(version, /^0\.4\.\d+$/);
+  assert.match(version, /^0\.5\.\d+$/);
   assert.equal(pkg.version, version, 'package.json version matches VERSION');
   const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
   const changelog = readFileSync(new URL('../CHANGELOG.md', import.meta.url), 'utf8');

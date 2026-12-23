@@ -905,6 +905,12 @@ fi
     echo "Запустите скрипт из распакованного каталога CDRViewer" >&2
     exit 2
 }
+for required in src/auth.php src/access.php src/departments.php src/journal_access.php src/call_participants.php src/call_access.php; do
+    if [[ ! -f $APP_SRC/$required ]]; then
+        echo "Дистрибутив неполный: отсутствует $required" >&2
+        exit 2
+    fi
+done
 command -v php >/dev/null 2>&1 || {
     echo "PHP не найден. Установите PHP 8.1+ (FPM и CLI с pdo_mysql):" >&2
     echo "  Debian/Ubuntu: apt install php-fpm php-cli php-mysql" >&2

@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/settings.php';
+require_once __DIR__ . '/journal_access.php';
 
 /** Roles are additive: everyone is an operator unless an administrator grants more. */
 const CDR_ROLES = ['operator' => 'Оператор', 'supervisor' => 'Руководитель смены', 'admin' => 'Администратор'];
@@ -89,27 +90,76 @@ function cdr_json_write(string $name, array $data): void
     }
 }
 
-function cdr_users(): array
+/** Reads the complete store, keeping the root policy metadata that older code ignores. */
+function cdr_operators_store(): array
 {
-    $users = cdr_json_read('operators')['users'] ?? [];
+    $store = cdr_json_read('operators');
+    if (array_key_exists('journalPolicy', $store)) {
+        $policy = $store['journalPolicy'];
+        if (!is_array($policy) || ($policy['version'] ?? null) !== 1
+            || !in_array($policy['mode'] ?? null, ['standard', 'personal'], true)
+            || !is_int($policy['revision'] ?? null) || $policy['revision'] < 0) {
+            throw new RuntimeException('Invalid journal policy');
+        }
+    }
+    $users = $store['users'] ?? [];
+    if (!is_array($users)) {
+        throw new RuntimeException('Invalid operator record');
+    }
     // PHP turns numeric logins such as "1001" into integer keys; compare them as strings.
     foreach ($users as $login => $user) {
         if (!preg_match('/^[a-z0-9._-]{3,32}$/D', (string) $login) || !is_array($user) || !is_string($user['hash'] ?? null)
             || !is_string($user['token'] ?? null) || !is_string($user['name'] ?? null)
             || !is_string($user['extension'] ?? null)
-            || (isset($user['role']) && (!is_string($user['role']) || !isset(CDR_ROLES[$user['role']])))) {
+            || (isset($user['role']) && (!is_string($user['role']) || !isset(CDR_ROLES[$user['role']])))
+            || (isset($user['accountId']) && (!is_string($user['accountId']) || !preg_match('/^[a-f0-9]{16,64}$/D', $user['accountId'])))
+            || (isset($user['journalRevision']) && (!is_int($user['journalRevision']) || $user['journalRevision'] < 0))) {
             throw new RuntimeException('Invalid operator record');
         }
     }
-    return $users;
+    $store['users'] = $users;
+    return $store;
+}
+
+function cdr_operators_policy(array $store): array
+{
+    $policy = $store['journalPolicy'] ?? null;
+    if ($policy === null) {
+        return ['version' => 0, 'mode' => 'standard', 'revision' => 0, 'initialized' => false];
+    }
+    return ['version' => (int) $policy['version'], 'mode' => (string) $policy['mode'],
+        'revision' => (int) $policy['revision'], 'initialized' => true];
+}
+
+function cdr_account_id_new(): string
+{
+    return bin2hex(random_bytes(8));
+}
+
+function cdr_operators_store_update(callable $change): mixed
+{
+    return cdr_locked('operators', function () use ($change) {
+        $store = cdr_operators_store();
+        $result = $change($store);
+        if (!is_array($store['users'] ?? null)) {
+            throw new RuntimeException('Invalid operator store');
+        }
+        cdr_json_write('operators', $store);
+        return $result;
+    });
+}
+
+function cdr_users(): array
+{
+    return cdr_operators_store()['users'];
 }
 
 function cdr_users_update(callable $change): mixed
 {
-    return cdr_locked('operators', function () use ($change) {
-        $users = cdr_users();
+    return cdr_operators_store_update(function (array &$store) use ($change) {
+        $users = $store['users'];
         $result = $change($users);
-        cdr_json_write('operators', ['users' => $users]);
+        $store['users'] = $users;
         return $result;
     });
 }
@@ -121,6 +171,18 @@ function cdr_public_user(string $login, array $user): array
     return ['login' => $login, 'name' => $user['name'], 'extension' => $user['extension'],
         'admin' => $role === 'admin', 'role' => $role,
         'canMonitor' => $role === 'admin' || $role === 'supervisor'];
+}
+
+/** Administrator row: adds the stored journal rule without exposing credentials. */
+function cdr_admin_user(string $login, array $user, array $departments = []): array
+{
+    $public = cdr_public_user($login, $user);
+    $parsed = cdr_journal_access_parse($user['journalAccess'] ?? null, (string) $user['extension']);
+    $access = $public['admin'] ? cdr_journal_access_all() : $parsed['access'];
+    return [...$public, 'journalAccess' => $access,
+        'journalRevision' => (int) ($user['journalRevision'] ?? 0),
+        'journalLabel' => $public['admin'] ? CDR_JOURNAL_MODES['all'] : cdr_journal_access_label($access, $departments),
+        'journalError' => $parsed['ok'] ? '' : $parsed['error']];
 }
 
 function cdr_password_hash(mixed $password): string
@@ -152,12 +214,14 @@ function cdr_setup_admin(mixed $password): void
             throw new DomainException('Администратор уже создан');
         }
         $users['admin'] = ['name' => 'Администратор', 'extension' => '', 'role' => 'admin',
-            'hash' => $hash, 'token' => bin2hex(random_bytes(16))];
+            'hash' => $hash, 'token' => bin2hex(random_bytes(16)),
+            'accountId' => cdr_account_id_new(), 'journalRevision' => 0,
+            'journalAccess' => cdr_journal_access_all()];
     });
 }
 
 /** Admin-only create or update. One extension may belong to one account. */
-function cdr_user_save(array $input, ?array $extensions): array
+function cdr_user_save(array $input, ?array $extensions, ?array $validDepartmentIds = null): array
 {
     $login = strtolower(is_string($input['login'] ?? null) ? trim($input['login']) : '');
     $name = is_string($input['name'] ?? null) ? trim($input['name']) : '';
@@ -184,7 +248,13 @@ function cdr_user_save(array $input, ?array $extensions): array
     if ($login === 'admin') {
         $role = 'admin';
     }
-    return cdr_users_update(function (array &$users) use ($login, $name, $extension, $create, $hash, $role) {
+    $hasJournalInput = array_key_exists('journalAccess', $input) && $input['journalAccess'] !== null;
+    $expectedRevision = $input['expectedJournalRevision'] ?? null;
+    if ($expectedRevision !== null && (!is_int($expectedRevision) || $expectedRevision < 0)) {
+        throw new DomainException('Некорректная версия настроек доступа');
+    }
+    return cdr_users_update(function (array &$users) use ($login, $name, $extension, $create, $hash, $role,
+        $input, $hasJournalInput, $validDepartmentIds, $expectedRevision) {
         if ($create === isset($users[$login])) {
             throw new DomainException($create ? 'Такой логин уже есть' : 'Кабинет не найден');
         }
@@ -194,10 +264,42 @@ function cdr_user_save(array $input, ?array $extensions): array
                 throw new DomainException("Номер $extension уже привязан к кабинету $other");
             }
         }
-        $user = $users[$login] ?? ['token' => bin2hex(random_bytes(16))];
+        $existing = $users[$login] ?? null;
+        if ($expectedRevision !== null && $existing !== null
+            && (int) ($existing['journalRevision'] ?? 0) !== $expectedRevision) {
+            throw new DomainException('Настройки доступа уже изменены другим администратором — обновите кабинет');
+        }
+        $user = $existing ?? ['token' => bin2hex(random_bytes(16))];
+        $previousRole = $existing !== null ? ($login === 'admin' ? 'admin' : cdr_user_role($existing)) : null;
+        $newRole = $role ?? ($existing !== null ? cdr_user_role($existing) : 'operator');
+        if ($login === 'admin') {
+            $newRole = 'admin';
+        }
+        if ($newRole === 'admin') {
+            $journalAccess = cdr_journal_access_all();
+        } elseif ($hasJournalInput) {
+            $journalAccess = cdr_journal_access_normalize($input['journalAccess'], $extension,
+                $validDepartmentIds ?? []);
+        } elseif ($existing !== null && $previousRole !== 'admin' && isset($existing['journalAccess'])
+            && is_array($existing['journalAccess'])) {
+            $journalAccess = $existing['journalAccess'];
+        } elseif ($existing !== null && $previousRole === 'admin') {
+            $journalAccess = cdr_journal_access_none();
+        } else {
+            $journalAccess = cdr_journal_access_none();
+        }
+        $changed = $existing === null
+            || json_encode($existing['journalAccess'] ?? null, JSON_UNESCAPED_UNICODE) !== json_encode($journalAccess, JSON_UNESCAPED_UNICODE)
+            || ($existing['extension'] ?? '') !== $extension
+            || cdr_user_role($existing) !== $newRole;
+        if (!isset($user['accountId']) || !is_string($user['accountId'])) {
+            $user['accountId'] = cdr_account_id_new();
+        }
         $user['name'] = $name;
         $user['extension'] = $extension;
-        $user['role'] = $role ?? cdr_user_role($user);
+        $user['role'] = $newRole;
+        $user['journalAccess'] = $journalAccess;
+        $user['journalRevision'] = (int) ($user['journalRevision'] ?? 0) + ($changed ? 1 : 0);
         if ($hash !== null) {
             $user['hash'] = $hash;
             // A new password ends existing sessions of that account.

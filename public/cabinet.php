@@ -56,7 +56,7 @@ function cabinet_account(?array $user): array
 {
     $context = cdr_access_context_for_user($user);
     $effective = ($context['policy']['mode'] ?? 'standard') === 'personal';
-    return ['setupRequired' => !cdr_users(), 'user' => cabinet_user_profile($context), 'csrf' => $_SESSION['csrf'],
+    return ['setupRequired' => !cdr_users() && !cdr_access_policy_marker(), 'user' => cabinet_user_profile($context), 'csrf' => $_SESSION['csrf'],
         'access' => $context['sections']];
 }
 
@@ -94,10 +94,18 @@ try {
             if ($personal && (($scope['isDenied'] ?? false) || ($scope['mode'] ?? 'none') === 'none')) {
                 cdr_json(403, ['error' => 'Журнал звонков недоступен']);
             }
-            $templates = cdr_filter_templates($user['login'] ?? null);
-            if ($personal && empty($scope['isAll']) && empty($scope['isAdmin'])) {
-                $templates = array_values(array_filter($templates,
-                    fn($item) => ($item['createdBy'] ?? null) === ($user['login'] ?? null)));
+            $ownerId = (string) ($context['storedUser']['accountId'] ?? '');
+            $limited = $personal && empty($scope['isAll']) && empty($scope['isAdmin']);
+            $templates = cdr_filter_templates($user['login'] ?? null, $ownerId !== '' ? $ownerId : null, $limited);
+            if ($personal) {
+                $templates = array_values(array_filter($templates, static function ($item) use ($scope) {
+                    try {
+                        cdr_call_query_validate($item['filters'] ?? [], $scope);
+                        return true;
+                    } catch (DomainException) {
+                        return false;
+                    }
+                }));
             }
             cdr_json(200, ['templates' => $templates]);
         }
@@ -169,7 +177,16 @@ try {
             $departments = cdr_departments();
             $result['users'] = array_map(fn($login, $item) => cdr_admin_user((string) $login, $item, $departments),
                 array_keys($allUsers), $allUsers);
-            $result['extensions'] = cdr_extensions_departments($extensions ?? []);
+            $extensionList = cdr_extensions_departments($extensions ?? []);
+            $knownExtensions = array_fill_keys(array_column($extensionList, 'extension'), true);
+            foreach ($allUsers as $item) {
+                $bound = (string) ($item['extension'] ?? '');
+                if ($bound !== '' && !isset($knownExtensions[$bound])) {
+                    $extensionList[] = ['extension' => $bound, 'name' => 'номер сохранён', 'departmentId' => ''];
+                    $knownExtensions[$bound] = true;
+                }
+            }
+            $result['extensions'] = $extensionList;
             $result['departments'] = $departments;
             $result['access'] = $context['sections'];
             $result['configuredAccess'] = cdr_access_settings();
@@ -196,6 +213,9 @@ try {
     }
     $action = $data['action'];
     if ($action === 'setup') {
+        if (cdr_access_policy_marker() && !cdr_users()) {
+            cdr_json(503, ['error' => 'Хранилище пользователей отсутствует после активации персональных прав. Восстановите operators.json из резервной копии']);
+        }
         cdr_setup_admin($data['password'] ?? null);
         cdr_session_login('admin');
         cdr_json(200, cabinet_account(cdr_session_user()));
@@ -256,7 +276,9 @@ try {
                 }
             }
         }
-        $template = cdr_filter_template_save($user['login'], $data['name'] ?? null, $data['filters'] ?? null);
+        $ownerId = $personal ? (string) ($context['storedUser']['accountId'] ?? '') : null;
+        $template = cdr_filter_template_save($user['login'], $data['name'] ?? null, $data['filters'] ?? null,
+            $ownerId !== '' ? $ownerId : null);
         cdr_json(200, ['template' => $template]);
     }
     if ($action === 'monitor') {
@@ -266,6 +288,10 @@ try {
         }
         if ($personal && (($scope['isDenied'] ?? false) || ($scope['mode'] ?? 'none') === 'none' || empty($scope['canListen']))) {
             cdr_json(403, ['error' => 'Прослушивание недоступно']);
+        }
+        $monitorTarget = (string) ($data['extension'] ?? '');
+        if ($personal && $monitorTarget !== '' && !cdr_scope_allows_extension($scope, $monitorTarget)) {
+            cdr_json(404, ['error' => 'Сотрудник недоступен']);
         }
         if (!cdr_monitor_throttle($user['login'])) {
             cdr_json(429, ['error' => 'Слишком часто. Подождите пару секунд']);
@@ -283,7 +309,8 @@ try {
         if ($personal && (($scope['isDenied'] ?? false) || ($scope['mode'] ?? 'none') === 'none')) {
             cdr_json(403, ['error' => 'Журнал звонков недоступен']);
         }
-        cdr_filter_template_delete($user['login'], $data['id'] ?? null);
+        $ownerId = $personal ? (string) ($context['storedUser']['accountId'] ?? '') : null;
+        cdr_filter_template_delete($user['login'], $data['id'] ?? null, $ownerId !== '' ? $ownerId : null);
         cdr_json(200, ['deleted' => true]);
     }
     if (!$user['admin']) {
@@ -327,6 +354,10 @@ try {
                 cdr_json(503, ['error' => 'Список абонентов Asterisk временно недоступен']);
             }
             $extensionList = array_column($extensions, 'extension');
+        }
+        if (array_key_exists('journalAccess', $data) && ($data['create'] ?? false) !== true
+            && !is_int($data['expectedJournalRevision'] ?? null)) {
+            cdr_json(400, ['error' => 'Не передана версия настроек доступа']);
         }
         $departmentIds = array_column(cdr_departments(), 'id');
         $saved = cdr_user_save($data, $extensionList, $departmentIds);
@@ -444,7 +475,8 @@ try {
     }
     cdr_json($error->status(), ['error' => $error->getMessage(), 'code' => $error->errorCode()]);
 } catch (DomainException $error) {
-    cdr_json(422, ['error' => $error->getMessage()]);
+    $status = preg_match('/уже изменен|пересоздан/ui', $error->getMessage()) ? 409 : 422;
+    cdr_json($status, ['error' => $error->getMessage()]);
 } catch (Throwable $error) {
     error_log('cdrviewer cabinet: ' . $error->getMessage());
     cdr_json(503, ['error' => 'Личный кабинет временно недоступен']);

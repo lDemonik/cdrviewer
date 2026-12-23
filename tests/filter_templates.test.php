@@ -61,6 +61,14 @@ try {
     cdr_filter_template_delete('op1', $legacy['id']);
     rejects(fn() => cdr_filter_template_save('op1', "bad\nname", []), 'Reject control characters in names');
 
+    $owned = cdr_filter_template_save('op1', 'Личный', ['src' => '1001'], 'aaaaaaaaaaaaaaaa');
+    check(count(array_filter(cdr_filter_templates('op1', 'aaaaaaaaaaaaaaaa'), fn($t) => $t['id'] === $owned['id'])) === 1,
+        'Template owner sees a personal template');
+    check(!array_filter(cdr_filter_templates('op2', 'bbbbbbbbbbbbbbbb', true), fn($t) => $t['id'] === $owned['id']),
+        'Another account with the same role cannot see a foreign personal template');
+    rejects(fn() => cdr_filter_template_delete('op2', $owned['id'], 'bbbbbbbbbbbbbbbb'), 'Foreign account cannot delete personal template');
+    cdr_filter_template_delete('op1', $owned['id'], 'aaaaaaaaaaaaaaaa');
+
     cdr_filter_template_delete('op1', $saved['id']);
     check(cdr_filter_templates('op2') === [], 'Template disappears for everyone after deletion');
     echo "Filter template checks passed\n";

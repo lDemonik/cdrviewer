@@ -112,7 +112,7 @@ if ($public !== false && str_starts_with((realpath($data) ?: $data) . '/', "$pub
 section('Персональный доступ к журналу');
 try {
     $operators = cdr_operators_store();
-    $policy = cdr_operators_policy($operators);
+    $policy = cdr_access_policy_state($operators);
     if (!$policy['initialized']) {
         info('обычный режим доступа (персональные права не активировались)');
     } else {
@@ -134,9 +134,10 @@ try {
         if ($policy['mode'] === 'personal') {
             if ($invalid > 0) fail("некорректные персональные правила: $invalid", 'исправьте настройки в личном кабинете администратора');
             else ok('персональные правила корректны');
-            $sections = cdr_access_settings_strict();
-            if (!$sections['calls']) fail('в персональном режиме журнал не защищён от гостей', 'включите персональные права заново или проверьте access.json');
+            $sections = cdr_access_effective_sections(cdr_access_settings_strict(), $policy);
+            if (!$sections['calls']) fail('в персональном режиме журнал не защищён от гостей', 'проверьте access.json');
             else ok('журнал требует входа');
+            if (!empty($policy['recovery'])) fail('journalPolicy отсутствует в operators.json после активации персональных прав', 'восстановите operators.json из резервной копии');
         }
     }
 } catch (Throwable $error) {
@@ -398,11 +399,9 @@ if ($url === '') {
         '/queue.php' => 'application/json'] as $path => $type) {
         [$status, $contentType] = $get($path);
         $apiPath = in_array($path, ['/queue.php'], true) || str_starts_with($path, '/api.php');
-        $okStatus = $apiPath ? in_array($status, [200, 401, 403, 503], true) : $status === 200;
-        if ($apiPath && isset($policy) && ($policy['mode'] ?? 'standard') === 'personal' && str_starts_with($path, '/api.php')
-            && in_array($status, [200], true)) {
-            $okStatus = false;
-        }
+        $personalWeb = isset($policy) && ($policy['mode'] ?? 'standard') === 'personal';
+        $okStatus = $apiPath ? in_array($status, $personalWeb && str_starts_with($path, '/api.php')
+            ? [401, 403] : [200, 401, 403, 503], true) : $status === 200;
         $okType = $type === 'javascript'
             ? ($contentType === '' || stripos($contentType, 'javascript') !== false)
             : ($status === 401 || $status === 403 || str_starts_with($contentType, $type));

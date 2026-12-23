@@ -13,6 +13,14 @@ function cdr_call_allowed(array $scope, array $call): bool
     return cdr_scope_allows_participants($scope, $call['participants'] ?? []);
 }
 
+/** A simple direct internal conversation has no hidden third parties or transfer chain. */
+function cdr_call_simple_internal(array $call): bool
+{
+    return ($call['direction'] ?? '') === 'internal'
+        && empty($call['queue']) && (int) ($call['transfers'] ?? 0) === 0
+        && count($call['participants'] ?? []) <= 2;
+}
+
 /** True when every internal participant of a complex call is inside the allowed scope. */
 function cdr_call_all_participants_allowed(array $scope, array $call): bool
 {
@@ -22,6 +30,9 @@ function cdr_call_all_participants_allowed(array $scope, array $call): bool
     $participants = $call['participants'] ?? [];
     if (!$participants) {
         return false;
+    }
+    if (cdr_call_simple_internal($call)) {
+        return cdr_call_allowed($scope, $call);
     }
     foreach ($participants as $extension) {
         if (!cdr_scope_allows_extension($scope, (string) $extension)) {
@@ -34,11 +45,12 @@ function cdr_call_all_participants_allowed(array $scope, array $call): bool
 /** Removes internal data and fields the scope is not allowed to read. */
 function cdr_call_project(array $scope, array $call): array
 {
+    $shared = !cdr_call_all_participants_allowed($scope, $call);
     unset($call['_participants'], $call['_rung'], $call['participants']);
-    if (empty($scope['canReadComments'])) {
+    if (empty($scope['canReadComments']) || $shared) {
         $call['comment'] = '';
     }
-    if (empty($scope['canListen'])) {
+    if (empty($scope['canListen']) || $shared) {
         $call['recording'] = false;
         $call['recordingId'] = null;
     }
@@ -85,7 +97,7 @@ function cdr_call_group_by_row(PDO $pdo, int $rowId, bool $forUpdate = false): ?
         $params = [(int) $row['id']];
         $key = 'cdr-' . (int) $row['id'];
     }
-    $statement = $pdo->prepare("SELECT * FROM cdr WHERE $where ORDER BY calldate, id");
+    $statement = $pdo->prepare("SELECT * FROM cdr WHERE $where ORDER BY calldate, id" . ($forUpdate ? ' FOR UPDATE' : ''));
     $statement->execute($params);
     $legs = $statement->fetchAll();
     if (!$legs) {
@@ -117,7 +129,7 @@ function cdr_scope_filter_queues(array $queues, array $scope, array $always = []
         $queue['members'] = $members;
         if ($partial) {
             foreach (['waiting', 'completed', 'abandoned'] as $key) {
-                if (array_key_exists($key, $queue)) $queue[$key] = 0;
+                if (array_key_exists($key, $queue)) $queue[$key] = null;
             }
         }
         $result[] = $queue;

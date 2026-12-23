@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 
+putenv('CDRVIEWER_CONFIG=' . __DIR__ . '/fixtures/config.php');
 require dirname(__DIR__) . '/src/cdr.php';
 
 function check(bool $condition, string $message): void
@@ -58,4 +59,44 @@ try {
 } catch (DomainException) {
 }
 cdr_call_query_validate(['src' => '2101'], $limited);
+
+// Integration through cdr_call + CEL/queue evidence: an answered CDR leg must not confirm a missed queue agent.
+$leg = ['id' => 1, 'calldate' => '2026-11-03 10:00:00', 'src' => '80000001010', 'dst' => 's',
+    'clid' => '', 'dcontext' => 'inbound', 'channel' => 'PJSIP/trunk-a', 'dstchannel' => 'PJSIP/1000-b',
+    'duration' => 50, 'billsec' => 0, 'disposition' => 'ANSWERED', 'uniqueid' => 'caller',
+    'linkedid' => 'caller', 'lastapp' => 'Queue', 'recordingfile' => '', 'userfield' => ''];
+$attempt = cdr_call('caller', [$leg]);
+$abandon = cdr_queue_result([
+    ['event' => 'ENTERQUEUE', 'time' => '2026-11-03 10:00:10', 'queuename' => 'q', 'agent' => 'NONE', 'data1' => '', 'data2' => '', 'data3' => ''],
+    ['event' => 'ABANDON', 'time' => '2026-11-03 10:00:50', 'queuename' => 'q', 'agent' => 'NONE', 'data1' => '1', 'data2' => '1', 'data3' => '40'],
+]);
+cdr_apply_incoming_evidence($attempt, [], $abandon);
+cdr_participants_finalize($attempt);
+check($attempt['status'] === 'NO ANSWER' && $attempt['participants'] === [],
+    'Missed queue after PBX answer does not belong to the attempted employee');
+
+$parallel = cdr_call('caller', [$leg, array_replace($leg, ['id' => 2, 'dstchannel' => 'PJSIP/1101-c'])]);
+$bridged = [
+    ['eventtype' => 'CHAN_START', 'eventtime' => '2026-11-03 10:00:00', 'uniqueid' => 'caller', 'channame' => 'PJSIP/trunk-a', 'extra' => '{}'],
+    ['eventtype' => 'BRIDGE_ENTER', 'eventtime' => '2026-11-03 10:00:20', 'uniqueid' => 'caller', 'channame' => 'PJSIP/trunk-a', 'extra' => '{"bridge_id":"b"}'],
+    ['eventtype' => 'BRIDGE_ENTER', 'eventtime' => '2026-11-03 10:00:20', 'uniqueid' => 'emp', 'channame' => 'PJSIP/1102-d', 'extra' => '{"bridge_id":"b"}'],
+    ['eventtype' => 'BRIDGE_EXIT', 'eventtime' => '2026-11-03 10:00:30', 'uniqueid' => 'caller', 'channame' => 'PJSIP/trunk-a', 'extra' => '{"bridge_id":"b"}'],
+    ['eventtype' => 'BRIDGE_EXIT', 'eventtime' => '2026-11-03 10:00:30', 'uniqueid' => 'emp', 'channame' => 'PJSIP/1102-d', 'extra' => '{"bridge_id":"b"}'],
+    ['eventtype' => 'HANGUP', 'eventtime' => '2026-11-03 10:00:30', 'uniqueid' => 'caller', 'channame' => 'PJSIP/trunk-a', 'extra' => '{}'],
+];
+cdr_apply_incoming_evidence($parallel, $bridged, null);
+cdr_participants_finalize($parallel);
+check($parallel['participants'] === ['1102'], 'Only the actually bridged colleague owns a parallel incoming call');
+
+// Shared comment/recording hidden for mixed calls, preserved for a simple internal conversation.
+$mixed = ['direction' => 'in', 'participants' => ['1101', '2101'], 'comment' => 'secret', 'recording' => true, 'recordingId' => 7];
+$mixedScope = ['isAll' => false, 'isDenied' => false, 'extensionSet' => ['ext:1101' => true], 'masks' => [],
+    'canListen' => true, 'canDownload' => true, 'canReadComments' => true, 'canEditComments' => true, 'canExport' => true];
+$hidden = cdr_call_project($mixedScope, $mixed);
+check($hidden['comment'] === '' && !$hidden['recording'] && $hidden['recordingId'] === null,
+    'Mixed call does not expose shared comment or recording in the journal');
+$internal = ['direction' => 'internal', 'participants' => ['1101', '2101'], 'queue' => null, 'transfers' => 0,
+    'comment' => 'ok', 'recording' => true, 'recordingId' => 7];
+$kept = cdr_call_project($mixedScope, $internal);
+check($kept['comment'] === 'ok' && $kept['recording'] === true, 'Simple internal conversation keeps shared data for a participant');
 echo "Call participant checks passed\n";

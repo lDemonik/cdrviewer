@@ -22,7 +22,12 @@ function cdr_participant_agent(string $agent): string
     if (cdr_is_extension($agent)) {
         return $agent;
     }
-    return cdr_channel_extension($agent);
+    $extension = cdr_channel_extension($agent);
+    if ($extension !== '') return $extension;
+    if (preg_match('~^(?:PJSIP|SIP|IAX2|Local)/(\d{2,5})(?:[-@/]|$)~i', $agent, $match)) {
+        return $match[1];
+    }
+    return '';
 }
 
 /** Adds a participant to an internal temporary list. */
@@ -43,12 +48,16 @@ function cdr_participants_finalize(array &$call): void
     }
     $queue = is_array($call['queue'] ?? null) ? $call['queue'] : null;
     if ($queue !== null && ($queue['outcome'] ?? '') === 'answered') {
+        foreach (($queue['agents'] ?? []) as $agent) {
+            cdr_participant_add($participants, cdr_participant_agent((string) $agent));
+        }
         cdr_participant_add($participants, cdr_participant_agent((string) ($queue['agent'] ?? '')));
     }
     if (($call['direction'] ?? '') === 'in' && ($call['status'] ?? '') !== 'ANSWERED' && $queue === null) {
         $rung = array_values(array_unique(array_filter($call['_rung'] ?? [], fn($ext) => $ext !== '')));
-        // Only a single unambiguous direct destination can own a missed incoming call.
-        if (count($rung) === 1) {
+        $automation = (string) ($call['lastapp'] ?? '');
+        // Only a single unambiguous direct destination of a real Dial can own a missed incoming call.
+        if (count($rung) === 1 && !preg_match('/queue|ring|ivr|background|playback|voicemail|confirm/i', $automation)) {
             cdr_participant_add($participants, (string) $rung[0]);
         }
     }

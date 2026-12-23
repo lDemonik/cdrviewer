@@ -27,7 +27,7 @@ function cdr_enrich_calls(array &$calls, bool $light = false): void
         $ids = [];
         foreach ($indexes as $index) {
             $ids[] = $calls[$index]['id'];
-            foreach ($calls[$index]['historyIds'] as $id) $owners[$id] = $calls[$index]['id'];
+            foreach ($calls[$index]['historyIds'] as $id) if ((string) $id !== '') $owners[$id] = $calls[$index]['id'];
         }
         $queue = $events = $transfers = [];
         // CEL and queue_log fail independently: one missing table must not hide the other.
@@ -90,7 +90,7 @@ function cdr_enrich_calls_light(array &$calls): void
             if (($call['direction'] ?? '') === 'in') {
                 $incoming[$index] = true;
                 $ids[] = $call['id'];
-                foreach ($call['historyIds'] as $id) $owners[$id] = $call['id'];
+                foreach ($call['historyIds'] as $id) if ((string) $id !== '') $owners[$id] = $call['id'];
             }
             unset($call);
         }
@@ -188,14 +188,22 @@ function cdr_history(string $id, ?array $scope = null): ?array
             $statement->execute([(int) $row['id']]);
         }
     } else {
-        $statement = $pdo->prepare("SELECT * FROM cdr WHERE linkedid = ? OR (linkedid = '' AND uniqueid = ?) ORDER BY calldate, id");
-        $statement->execute([$id, $id]);
+        $statement = $pdo->prepare('SELECT * FROM cdr WHERE linkedid = ? ORDER BY calldate, id');
+        $statement->execute([$id]);
+        $legs = $statement->fetchAll();
+        if (!$legs) {
+            $statement = $pdo->prepare("SELECT * FROM cdr WHERE linkedid = '' AND uniqueid = ? ORDER BY calldate, id");
+            $statement->execute([$id]);
+        }
     }
     $legs = $statement->fetchAll();
     if (!$legs) {
         return null;
     }
-    $calls = [cdr_call($id, $legs)];
+    $firstLeg = $legs[0];
+    $groupKey = $firstLeg['linkedid'] !== '' ? (string) $firstLeg['linkedid']
+        : ($firstLeg['uniqueid'] !== '' ? (string) $firstLeg['uniqueid'] : $id);
+    $calls = [cdr_call($groupKey, $legs)];
     cdr_enrich_calls($calls);
     $call = $calls[0];
     if (!cdr_call_allowed($scope, $call)) {

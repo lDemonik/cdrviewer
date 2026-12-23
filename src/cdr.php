@@ -131,7 +131,9 @@ function cdr_call(string $key, array $legs, bool $light = false): array
         : (in_array('NO ANSWER', $dispositions, true) ? 'NO ANSWER' : 'FAILED'));
 
     $context = strtolower($first['dcontext']);
-    $srcExtension = cdr_is_extension($first['src']) ? $first['src'] : cdr_channel_extension($first['channel']);
+    // A confirmed PJSIP/SIP/IAX channel wins over a short numeric CallerID that may be external.
+    $srcExtension = cdr_channel_extension($first['channel']);
+    if ($srcExtension === '' && cdr_is_extension($first['src'])) $srcExtension = $first['src'];
     $dstExtension = cdr_channel_extension($primary['dstchannel']);
     if (preg_match('/inbound|from-trunk|from-pstn|from-external/', $context)) {
         $direction = 'in';
@@ -219,18 +221,20 @@ function cdr_call(string $key, array $legs, bool $light = false): array
         $rungExt = cdr_channel_extension((string) ($leg['dstchannel'] ?? ''));
         if ($rungExt !== '') $rungList[$rungExt] = $rungExt;
     }
+    // Incoming participation is confirmed only after CEL/queue evidence is applied, because
+    // an ANSWERED CDR leg may still be IVR or a parallel attempt answered by another employee.
     if ($direction === 'out') {
         cdr_participant_add($seed, $srcExtension);
     } elseif ($direction === 'internal') {
         cdr_participant_add($seed, $srcExtension);
         cdr_participant_add($seed, cdr_is_extension((string) $first['dst']) ? (string) $first['dst'] : '');
-    } elseif ($direction === 'in' && $answered) {
-        cdr_participant_add($seed, $dstExtension);
     }
-    foreach ($legs as $leg) {
-        if (($leg['disposition'] ?? '') !== 'ANSWERED') continue;
-        if ($direction !== 'in') cdr_participant_add($seed, cdr_channel_extension((string) ($leg['channel'] ?? '')));
-        cdr_participant_add($seed, cdr_channel_extension((string) ($leg['dstchannel'] ?? '')));
+    if ($direction !== 'in') {
+        foreach ($legs as $leg) {
+            if (($leg['disposition'] ?? '') !== 'ANSWERED') continue;
+            cdr_participant_add($seed, cdr_channel_extension((string) ($leg['channel'] ?? '')));
+            cdr_participant_add($seed, cdr_channel_extension((string) ($leg['dstchannel'] ?? '')));
+        }
     }
     $call = [
         'id' => $key,
@@ -557,9 +561,11 @@ function cdr_load_calls(array $plan, array $keys, bool $light = false): array
             uniqueid, linkedid, lastapp, accountcode'
         : 'id, calldate, clid, src, dst, dcontext, channel, dstchannel, duration, billsec, disposition,
             uniqueid, linkedid, userfield, recordingfile, lastapp, accountcode';
-    $statement = cdr_pdo()->prepare("SELECT $columns FROM cdr WHERE {$plan['where']} AND (" . implode(' OR ', $parts)
-        . ') ORDER BY calldate, id');
-    $statement->execute([...$plan['params'], ...$keyParams]);
+    // Load the complete group regardless of the selected period/filter, otherwise a call crossing
+    // midnight or a transfer leg could be authorised from only part of its CDR rows.
+    $statement = cdr_pdo()->prepare("SELECT $columns FROM cdr WHERE channel NOT LIKE 'CLIEval/%' AND ("
+        . implode(' OR ', $parts) . ') ORDER BY calldate, id');
+    $statement->execute($keyParams);
     $legs = [];
     foreach ($statement as $row) {
         $key = $row['linkedid'] !== '' ? $row['linkedid'] : ($row['uniqueid'] !== '' ? $row['uniqueid'] : 'cdr-' . $row['id']);

@@ -84,7 +84,7 @@ function cdr_queue_result(array $rows): ?array
 {
     if (!$rows) return null;
     $result = ['name' => $rows[0]['queuename'], 'outcome' => '', 'wait' => 0, 'agent' => '',
-        'connectedAt' => null, 'talk' => 0, 'talkKnown' => false];
+        'agents' => [], 'connectedAt' => null, 'talk' => 0, 'talkKnown' => false];
     $intervals = [];
     $open = null;
     $incomplete = false;
@@ -96,6 +96,9 @@ function cdr_queue_result(array $rows): ?array
                 $result['connectedAt'] = $time;
                 $result['agent'] = $row['agent'];
                 $result['wait'] = (int) $row['data1'];
+            }
+            if ((string) $row['agent'] !== '' && !in_array($row['agent'], $result['agents'], true)) {
+                $result['agents'][] = (string) $row['agent'];
             }
             $result['outcome'] = 'answered';
             $open = $time;
@@ -160,8 +163,8 @@ function cdr_apply_incoming_evidence(array &$call, array $events, ?array $queue)
             $call['dst'] = $employee;
             $call['dstName'] = "Доб. $employee";
         }
-        $participants = $call['_participants'] ?? [];
-        foreach ([$employee, ...($bridge['employees'] ?? []), $queue['agent'] ?? ''] as $possible) {
+        $participants = [];
+        foreach ([$employee, ...($bridge['employees'] ?? []), ...($queue['agents'] ?? []), $queue['agent'] ?? ''] as $possible) {
             $possible = cdr_participant_agent((string) $possible);
             if ($possible !== '') $participants[] = $possible;
         }
@@ -173,6 +176,7 @@ function cdr_apply_incoming_evidence(array &$call, array $events, ?array $queue)
         $call['billsec'] = $bridgeKnown ? $bridge['talk'] : (($queue['talkKnown'] ?? false) ? $queue['talk'] : 0);
     } elseif ($bridge['complete'] || $queue !== null || $call['answeredBy'] === '') {
         // ANSWER on the trunk and an attempted dstchannel alone are not an employee answer.
+        $call['_participants'] = [];
         if ($call['status'] === 'ANSWERED' || $call['pbxAnswered']) $call['status'] = 'NO ANSWER';
         $call['answeredBy'] = $call['extension'] = '';
         $call['operator'] = '—';

@@ -75,7 +75,8 @@ test('journal UI hides forbidden comment and recording controls and clears data 
   assert.match(source, /audio\.removeAttribute\('src'\)/);
   assert.match(source, /response\.status === 403/);
   assert.match(source, /setRow\('\[data-filter-row="userfield"\]', canReadComments\)/);
-  assert.match(source, /setRow\('\[data-filter-row="recorded"\]', canListen\)/);
+  assert.match(source, /setRow\('#recorded-only-row', canListen\)/);
+  assert.match(source, /querySelectorAll\?\.\('\[data-col="recording"\]'\)/);
   assert.match(source, /data-filter-row="\$\{row\.field \|\| row\.kind\}"/);
   assert.match(dashboard, /data-col="recording"/);
   assert.match(dashboard, /data-col="comment"/);

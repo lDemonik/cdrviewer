@@ -160,7 +160,7 @@ function cdr_journal_access_normalize(mixed $input, string $extension, array $de
     if (!is_string($mode) || !isset(CDR_JOURNAL_MODES[$mode])) {
         throw new DomainException('Неизвестный режим доступа к журналу');
     }
-    $includeChildren = $input['includeChildren'] ?? true;
+    $includeChildren = array_key_exists('includeChildren', $input) ? $input['includeChildren'] : true;
     if (!is_bool($includeChildren)) {
         throw new DomainException('Некорректное значение вложенных отделов');
     }
@@ -181,7 +181,7 @@ function cdr_journal_access_normalize(mixed $input, string $extension, array $de
         if (!preg_match('/^[a-z0-9]{8,40}$/D', $id)) {
             throw new DomainException('Некорректный отдел');
         }
-        if (!$fromStore && $departmentIds && !in_array($id, $departmentIds, true)) {
+        if (!$fromStore && !in_array($id, $departmentIds, true)) {
             throw new DomainException('Отдел не найден');
         }
         if (!in_array($id, $departments, true)) {

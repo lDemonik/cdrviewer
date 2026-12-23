@@ -1,4 +1,4 @@
-import { DIRECTIONS, QUEUE_STATUS, queueSummary, localDate, periodDates, duration, talkDurationLabel, escapeHtml as e, callResult, chainLabel } from './domain.js?v=20261221-45';
+import { DIRECTIONS, QUEUE_STATUS, queueSummary, localDate, periodDates, duration, talkDurationLabel, escapeHtml as e, callResult, chainLabel } from './domain.js?v=20261221-46';
 
 const $ = id => document.getElementById(id);
 const icon = (name, className = '') => `<svg class="${className}" aria-hidden="true"><use href="#i-${name}"/></svg>`;
@@ -204,6 +204,7 @@ function render() {
       <td class="card-cell"><button class="row-open${chain ? ' has-chain' : ''}" data-call="${e(call.id)}" title="${e(chain ? `Детали звонка: ${chain}` : 'Детали звонка')}" aria-label="Детали звонка ${e(call.calldate)}${chain ? `: ${e(chain)}` : ''}">${icon('card')}${chain ? '<span class="chain-dot"></span>' : ''}</button></td></tr>`;
   }).join('');
   syncPlayButtons();
+  if (typeof applyJournalRightsUI === 'function') applyJournalRightsUI();
   $('empty-state').hidden = Boolean(journal.total);
   $('page-summary').textContent = journal.total ? `${(page.page - 1) * size + 1}–${Math.min(page.page * size, journal.total)} из ${journal.total} звонков` : '0 звонков';
   $('page-number').textContent = `${page.page} / ${page.pages}`;
@@ -493,8 +494,8 @@ function renderQueues(queues, target = 'queue-content', own = '', filtered = fal
     // Ringing phones are queue members too: a ring-all call must not empty the list.
     const members = queue.members;
     const stats = queueSummary(members);
-    const waiting = Number(queue.waiting) > 0;
-    return `<article class="queue-group${waiting ? ' has-waiting' : ''}"><div class="queue-summary"><strong title="${e(queue.name)}">${e(queue.name)}</strong><span>Участников <b>${stats.total}</b></span><span>На линии <b>${stats.ready}</b></span>${stats.ringing ? `<span>Звонит <b>${stats.ringing}</b></span>` : ''}<span>Разговаривают <b>${stats.talking}</b></span><span>На паузе <b>${stats.paused}</b></span><span class="queue-waiting">Клиентов в очереди <b>${e(queue.waiting)}</b></span></div>
+    const waiting = queue.waiting == null ? null : Number(queue.waiting);
+    return `<article class="queue-group${waiting > 0 ? ' has-waiting' : ''}"><div class="queue-summary"><strong title="${e(queue.name)}">${e(queue.name)}</strong><span>Участников <b>${stats.total}</b></span><span>На линии <b>${stats.ready}</b></span>${stats.ringing ? `<span>Звонит <b>${stats.ringing}</b></span>` : ''}<span>Разговаривают <b>${stats.talking}</b></span><span>На паузе <b>${stats.paused}</b></span><span class="queue-waiting">Клиентов в очереди <b>${waiting == null ? '—' : e(waiting)}</b></span></div>
       <ul class="queue-members">${members.map(member => {
         const status = QUEUE_STATUS[member.status] || QUEUE_STATUS.unknown;
         const named = member.extension && member.name !== member.extension;
@@ -502,7 +503,8 @@ function renderQueues(queues, target = 'queue-content', own = '', filtered = fal
         // Reaching a live conversation is a shift-lead action, and never on your own number.
         // `typeof` keeps this function usable without a signed-in account (isolated render tests).
         const signedIn = typeof account !== 'undefined' ? account.user : null;
-        const canSpy = Boolean(signedIn?.canMonitor) && Boolean(signedIn.extension)
+        const canListen = typeof journalCan === 'function' ? journalCan('canListen') : true;
+        const canSpy = canListen && Boolean(signedIn?.canMonitor) && Boolean(signedIn.extension)
           && member.extension && member.extension !== signedIn.extension;
         const spy = canSpy ? monitorButtons(member.extension, monitorState(member.status)) : '';
         return `<li class="queue-member queue-member-${status.className}${member.paused ? ' is-paused' : ''}${own && member.extension === own ? ' own' : ''}" title="${e(`${named ? `${member.name}, доб. ${member.extension}` : title} · ${status.label}${member.paused && member.status !== 'paused' ? ', на паузе' : ''} · принято ${member.callsTaken}`)}"><strong class="queue-member-title">${e(title)}</strong><span class="queue-member-meta">${named ? `<span>Доб. ${e(member.extension)}</span>` : ''}<span title="Принято из очереди">принято <b>${e(member.callsTaken)}</b></span></span><div class="queue-member-state"><span class="queue-status queue-${status.className}"><i></i>${status.label}</span>${member.paused && member.status !== 'paused' ? '<span class="queue-status queue-paused"><i></i>На паузе</span>' : ''}</div>${spy}</li>`;
@@ -545,7 +547,8 @@ function renderInternal(extensions, filtered = false) {
   const shown = internalStatusFilter ? extensions.filter(member => stateOf(member) === internalStatusFilter) : extensions;
   // Reaching a live conversation is a shift-lead action, and never on your own number.
   const signedIn = typeof account !== 'undefined' ? account.user : null;
-  const canSpy = Boolean(signedIn?.canMonitor) && Boolean(signedIn.extension);
+  const canListen = typeof journalCan === 'function' ? journalCan('canListen') : true;
+  const canSpy = canListen && Boolean(signedIn?.canMonitor) && Boolean(signedIn.extension);
   $('internal-content').innerHTML = summary + `<ul class="internal-members">${shown.map(member => {
     const status = stateOf(member);
     const label = status === 'ready' ? 'В сети' : status === 'offline' ? 'Не в сети' : 'Неизвестно';
@@ -982,11 +985,13 @@ async function showCall(id) {
   try {
     const response = await fetch(`api.php?${new URLSearchParams({ call: id })}`, { signal: controller.signal, headers: { Accept: 'application/json' } });
     const history = await response.json().catch(() => ({}));
-    if (response.status === 403 || response.status === 404) {
+    if ([401, 403, 404, 503].includes(response.status)) {
       if (controller.signal.aborted) return;
+      pauseCallAudio();
       if ($('call-dialog').open) $('call-dialog').close();
-      if (response.status === 403 && typeof loadAccount === 'function') loadAccount();
-      toast(history.error || 'Звонок недоступен');
+      const details = $('call-details'); if (details) details.innerHTML = '';
+      if ([401, 403].includes(response.status) && typeof loadAccount === 'function') loadAccount();
+      toast(history.error || (response.status === 503 ? 'Доступ временно недоступен' : 'Звонок недоступен'));
       return;
     }
     if (!response.ok || !history.call || !Array.isArray(history.steps) || !Array.isArray(history.recordings)) throw new Error(history.error || 'Не удалось загрузить историю звонка');
@@ -1018,6 +1023,7 @@ function editComment(button) {
     event.preventDefault();
     if (input.value === call.comment) { restore(); return; }
     input.onblur = null; input.disabled = true;
+    const callOwner = account.user?.login || '';
     try {
       const response = await fetch('comment.php', {
         method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CDRViewer': '1', 'X-CSRF-Token': account.csrf || '' },
@@ -1025,6 +1031,7 @@ function editComment(button) {
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || 'Ошибка сохранения');
+      if (account.user?.login !== callOwner) return;
       const current = calls.find(item => item.id === call.id);
       if (current) current.comment = data.comment;
       render(); toast('Комментарий сохранён в CDR');
@@ -1053,7 +1060,7 @@ function filterCell({ kind, field, label }) {
 }
 $('sf-grid').innerHTML = '<div class="sf-head">Сортировка</div><div class="sf-head">Фильтры</div>'
   + FILTER_ROWS.map(row => `<div class="sf-row" data-filter-row="${row.field || row.kind}"${row.extra ? ' data-extra hidden' : ''}><div class="sf-sort">${row.sort ? `<label><input type="radio" name="sort_field" value="${row.sort}"${row.sort === 'date' ? ' checked' : ''}>${row.label}</label>` : `<span>${row.label}</span>`}</div><div class="sf-filter">${filterCell(row)}</div></div>`).join('')
-  + `<div class="sf-row" data-filter-row="recorded"><div class="sf-sort"><select name="sort_order" aria-label="Порядок сортировки"><option value="desc">по убыванию</option><option value="asc">по возрастанию</option></select></div><div class="sf-filter"><label>Строк на странице <select id="page-size" name="size">${PAGE_SIZES.map(size => `<option${size === 100 ? ' selected' : ''}>${size}</option>`).join('')}</select></label><label><input id="recorded-only" name="recorded" value="1" type="checkbox">Только с записью</label></div></div>`
+  + `<div class="sf-row" data-filter-row="recorded"><div class="sf-sort"><select name="sort_order" aria-label="Порядок сортировки"><option value="desc">по убыванию</option><option value="asc">по возрастанию</option></select></div><div class="sf-filter"><label>Строк на странице <select id="page-size" name="size">${PAGE_SIZES.map(size => `<option${size === 100 ? ' selected' : ''}>${size}</option>`).join('')}</select></label><label id="recorded-only-row"><input id="recorded-only" name="recorded" value="1" type="checkbox">Только с записью</label></div></div>`
   + '<div class="sf-row"><div class="sf-sort"></div><div class="sf-filter"><button type="button" class="text-button more-filters" id="more-filters" aria-expanded="false">Дополнительные фильтры</button><span class="filter-count" id="filter-count" title="Заполнено дополнительных фильтров" hidden></span></div></div>';
 
 function toggleExtra(open) {
@@ -1190,12 +1197,15 @@ $('export').onclick = async () => {
   const params = fromAnalytics ? new URLSearchParams({ from: $('analytics-from').value, to: $('analytics-to').value, view: 'analytics' }) : journalParams();
   params.delete('page'); params.delete('size'); params.set('format', 'csv');
   $('export').disabled = true;
+  const ownerKey = typeof accessOwnerKey === 'function' ? accessOwnerKey() : '';
   try {
     const requestAccountSeq = typeof accountSeq === 'number' ? accountSeq : 0;
     const response = await fetch(`api.php?${params}`);
     if (await handleUnauthorized(response, requestAccountSeq)) { $('export').disabled = false; return; }
     if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || 'Не удалось выгрузить CSV');
-    const url = URL.createObjectURL(await response.blob());
+    const blob = await response.blob();
+    if (ownerKey && typeof accessOwnerKey === 'function' && ownerKey !== accessOwnerKey()) return;
+    const url = URL.createObjectURL(blob);
     const link = document.createElement('a'); link.href = url; link.download = `cdr-${params.get('from')}-${params.get('to')}.csv`;
     document.body.append(link); link.click(); link.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000); toast(`Экспортировано звонков: ${response.headers.get('X-CDR-Count') ?? '—'}`);
@@ -1218,7 +1228,7 @@ let filterTemplates = [];
 let cabinetTimer, cabinetController, cabinetData = null, cabinetUsersKey = '', departmentAdminKey = '', accessAdminKey = '', accessAdminBase = null, cabinetSeq = 0, accessSaveSeq = 0, accountSeq = 0, loginMode = 'login';
 let accessDirty = false, accessSaving = false;
 let booted = false;
-let journalPolicyDirty = false, journalPolicySaving = false, journalEditorDirty = false, journalEditorBaseRevision = 0, journalPreviewSeq = 0;
+let journalPolicyDirty = false, journalPolicySaving = false, journalEditorDirty = false, journalEditorBaseRevision = 0, journalEditorAccountId = '', journalPolicyBaseRevision = 0, journalPreviewSeq = 0;
 const ACCESS_VIEWS = ['calls', 'monitoring', 'analytics', 'directory'];
 
 function normalizeAccount(data = {}) {
@@ -1285,7 +1295,8 @@ async function handleUnauthorized(response, requestAccountSeq = typeof accountSe
   if (response.status !== 401) return false;
   const currentAccountSeq = typeof accountSeq === 'number' ? accountSeq : 0;
   if (requestAccountSeq !== currentAccountSeq) return true; // response from a previous session
-  if (typeof invalidateJournal === 'function') invalidateJournal();
+  if (typeof invalidateAccessData === 'function' && typeof document !== 'undefined') invalidateAccessData();
+  else if (typeof invalidateJournal === 'function') invalidateJournal();
   account.user = null;
   account.csrf = '';
   if (typeof resetCabinetView === 'function') resetCabinetView();
@@ -1317,7 +1328,8 @@ async function cabinetPost(action, body = {}) {
   if (response.status === 401 && action !== 'login') {
     // A response from a previous session/account must not reset the current user.
     if (requestAccountSeq !== accountSeq) throw new Error('Сеанс изменён — обновите страницу');
-    if (typeof invalidateJournal === 'function') invalidateJournal();
+    if (typeof invalidateAccessData === 'function' && typeof document !== 'undefined') invalidateAccessData();
+    else if (typeof invalidateJournal === 'function') invalidateJournal();
     account.user = null;
     account.csrf = '';
     accountSeq += 1;
@@ -1343,19 +1355,45 @@ function invalidateJournal() {
   calls = []; journal = EMPTY_JOURNAL;
 }
 
+function accessOwnerKey() {
+  const journal = journalProfile();
+  return [account.user?.login || '', account.csrf || '', account.user?.extension || '',
+    account.user?.role || '', journal?.revision || ''].join('|');
+}
+
 /** Drops all journal, card, audio and analytics data after a rights or account change. */
 function invalidateAccessData() {
   if (typeof invalidateJournal === 'function') invalidateJournal();
-  lastQuery = ''; state.page = 1; state.searched = false;
-  analytics = EMPTY_ANALYTICS; if (typeof analyticsToken === 'number') analyticsToken += 1;
+  lastQuery = '';
+  if (typeof state !== 'undefined') { state.page = 1; state.searched = false; }
+  if (typeof EMPTY_ANALYTICS !== 'undefined') analytics = EMPTY_ANALYTICS;
+  if (typeof analyticsToken === 'number') analyticsToken += 1;
   filterTemplates = [];
   if (typeof historyController !== 'undefined') historyController?.abort();
+  if (typeof stopQueue === 'function') stopQueue();
+  if (typeof stopDirectory === 'function') stopDirectory();
+  if (typeof clearTimeout === 'function') {
+    if (typeof queueTimer !== 'undefined') clearTimeout(queueTimer);
+    if (typeof directoryTimer !== 'undefined') clearTimeout(directoryTimer);
+  }
+  if (typeof liveSnapshot !== 'undefined') { liveSnapshot.queues = []; liveSnapshot.extensions = []; }
+  if (typeof directoryExtensions !== 'undefined') directoryExtensions = [];
+  if (typeof directoryDepartments !== 'undefined') directoryDepartments = [];
+  if (typeof queueUpdatedAt !== 'undefined') queueUpdatedAt = '';
+  if (typeof internalUpdatedAt !== 'undefined') internalUpdatedAt = '';
   const audio = typeof player !== 'undefined' ? player : null;
   if (audio) { audio.pause(); audio.removeAttribute('src'); audio.load?.(); }
-  const mini = $('mini-player'); if (mini) mini.hidden = true;
-  const download = $('mini-download'); if (download) download.href = '#';
-  const dialog = $('call-dialog'); if (dialog && dialog.open) dialog.close();
-  const details = $('call-details'); if (details) details.innerHTML = '';
+  if (typeof playingId !== 'undefined') playingId = '';
+  if (typeof document !== 'undefined' && typeof $ === 'function') {
+    const mini = $('mini-player'); if (mini) mini.hidden = true;
+    const download = $('mini-download'); if (download) download.href = '#';
+    document.querySelectorAll?.('[data-call-audio]').forEach(item => { item.pause(); item.removeAttribute('src'); item.load?.(); });
+    const dialog = $('call-dialog'); if (dialog && dialog.open) dialog.close();
+    const details = $('call-details'); if (details) details.innerHTML = '';
+    if ($('queue-content')) $('queue-content').innerHTML = '';
+    if ($('internal-content')) $('internal-content').innerHTML = '';
+    if ($('directory-body')) $('directory-body').innerHTML = '';
+  }
   if (typeof renderFilterTemplates === 'function') renderFilterTemplates();
   if (typeof applyJournalRightsUI === 'function') applyJournalRightsUI();
   if (typeof render === 'function') render();
@@ -1481,7 +1519,9 @@ function applyJournalRightsUI() {
     row.querySelectorAll?.('input,select,button').forEach(control => { control.disabled = !allowed; if (!allowed && (control.type === 'checkbox' || control.type === 'radio')) control.checked = false; });
   };
   setRow('[data-filter-row="userfield"]', canReadComments);
-  setRow('[data-filter-row="recorded"]', canListen);
+  setRow('#recorded-only-row', canListen);
+  document.querySelectorAll?.('[data-col="recording"]').forEach(cell => { cell.hidden = !canListen; });
+  document.querySelectorAll?.('[data-col="comment"]').forEach(cell => { cell.hidden = !canReadComments; });
   const exportButton = $('export');
   if (exportButton && typeof state !== 'undefined' && state.view === 'calls') {
     exportButton.disabled = !can('canExport') || !journal.total;
@@ -1507,9 +1547,11 @@ function updateFilterTemplateActions() {
 async function loadFilterTemplates(preferred = '') {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 7000);
+  const ownerKey = typeof accessOwnerKey === 'function' ? accessOwnerKey() : '';
   try {
     const response = await fetch('cabinet.php?templates=1', { signal: controller.signal, headers: { Accept: 'application/json' }, cache: 'no-store' });
     const data = await response.json().catch(() => null);
+    if (ownerKey && typeof accessOwnerKey === 'function' && ownerKey !== accessOwnerKey()) return;
     if (!response.ok || !data || !Array.isArray(data.templates)) throw new Error(data?.error || 'Не удалось загрузить общие шаблоны');
     filterTemplates = data.templates;
     renderFilterTemplates(preferred);
@@ -1627,7 +1669,8 @@ $('login-form').onsubmit = async event => {
       : await cabinetPost('login', { login: form.get('login'), password: form.get('password') });
     if (!validAccountPayload(payload) || !payload.user) throw new Error('Сервер вернул некорректный ответ');
     accountSeq += 1;
-    if (typeof invalidateJournal === 'function') invalidateJournal();
+    if (typeof invalidateAccessData === 'function') invalidateAccessData();
+    else if (typeof invalidateJournal === 'function') invalidateJournal();
     resetCabinetView();
     account = normalizeAccount(payload);
     renderAccount(); $('login-dialog').close(); await refreshTemplatesForAccess(); setView('cabinet');
@@ -1643,7 +1686,8 @@ $('account-button').onclick = async () => {
     const data = await cabinetPost('logout');
     if (!validAccountPayload(data) || data.user !== null) throw new Error('Сервер не завершил сеанс');
     accountSeq += 1;
-    if (typeof invalidateJournal === 'function') invalidateJournal();
+    if (typeof invalidateAccessData === 'function') invalidateAccessData();
+    else if (typeof invalidateJournal === 'function') invalidateJournal();
     resetCabinetView();
     account = normalizeAccount(data);
     renderAccount(); await refreshTemplatesForAccess();
@@ -1762,6 +1806,11 @@ function fillExtensions(selected = '') {
   const owners = Object.fromEntries((data?.users || []).filter(user => user.extension && user.login !== editing).map(user => [user.extension, user.login]));
   $('user-extension').innerHTML = '<option value="">Не привязан</option>' + (data?.extensions || []).map(item =>
     `<option value="${e(item.extension)}"${owners[item.extension] ? ' disabled' : ''}>${e(item.extension)} · ${e(item.name)}${owners[item.extension] ? ` (занят: ${e(owners[item.extension])})` : ''}</option>`).join('');
+  if (selected && ![...$('user-extension').options].some(option => option.value === selected)) {
+    const option = document.createElement('option');
+    option.value = selected; option.textContent = selected; option.selected = true;
+    $('user-extension').append(option);
+  }
   $('user-extension').value = selected;
 }
 
@@ -1795,6 +1844,7 @@ function resetJournalAccessForm(user = null) {
   box.hidden = !personal;
   journalEditorDirty = false;
   journalEditorBaseRevision = Number(user?.journalRevision || 0);
+  journalEditorAccountId = String(user?.accountId || '');
   if (!personal) return;
   const access = user?.journalAccess || journalAccessEmpty('none');
   const mode = $('user-journal-mode');
@@ -1886,7 +1936,8 @@ async function previewJournalAccess() {
       journalAccess: readJournalAccessForm(),
     });
     if (sequence !== journalPreviewSeq) return;
-    if (result) result.textContent = `Подходит абонентов: ${data.matchedCount || 0}`;
+    const list = Array.isArray(data.extensions) ? data.extensions.slice(0, 12).map(item => item.extension).join(', ') : '';
+    if (result) result.textContent = `Подходит абонентов: ${data.matchedCount || 0}${list ? ` (${list}${(data.matchedCount || 0) > 12 ? '…' : ''})` : ''}`;
     if (warning && Array.isArray(data.warnings) && data.warnings.length) {
       warning.textContent = data.warnings.join(' ');
       warning.hidden = false;
@@ -1914,6 +1965,7 @@ function renderJournalPolicy(data) {
   form.hidden = false;
   if (journalPolicyDirty || journalPolicySaving) return;
   const mode = policy.mode === 'personal' ? 'personal' : 'standard';
+  journalPolicyBaseRevision = Number(policy.revision || 0);
   const standard = $('journal-policy-standard'), personal = $('journal-policy-personal');
   if (standard) standard.checked = mode === 'standard';
   if (personal) personal.checked = mode === 'personal';
@@ -1980,7 +2032,8 @@ async function loadCabinet() {
     const data = await response.json().catch(() => null);
     if (controller.signal.aborted || requestId !== cabinetSeq) return;
     if (response.status === 401) {
-      if (typeof invalidateJournal === 'function') invalidateJournal();
+      if (typeof invalidateAccessData === 'function') invalidateAccessData();
+      else if (typeof invalidateJournal === 'function') invalidateJournal();
       account.user = null;
       account.csrf = '';
       accountSeq += 1;
@@ -2257,7 +2310,10 @@ $('user-form').onsubmit = async event => {
   const journalBox = $('user-journal-access');
   if (journalBox && !journalBox.hidden) {
     payload.journalAccess = readJournalAccessForm();
-    if (!create) payload.expectedJournalRevision = journalEditorBaseRevision;
+    if (!create) {
+      payload.expectedJournalRevision = journalEditorBaseRevision;
+      if (journalEditorAccountId) payload.expectedAccountId = journalEditorAccountId;
+    }
   }
   try {
     await cabinetPost('saveUser', payload);
@@ -2280,6 +2336,7 @@ $('user-journal-departments')?.addEventListener('change', () => {
   $(id)?.addEventListener('change', () => { journalEditorDirty = true; renderJournalAccessFields(); clearJournalPreview(); });
 });
 $('user-journal-preview')?.addEventListener('click', () => previewJournalAccess());
+$('user-extension')?.addEventListener('change', () => { journalEditorDirty = true; clearJournalPreview(); });
 $('journal-policy-form')?.addEventListener('change', () => {
   journalPolicyDirty = true;
   const status = $('journal-policy-status'); if (status) status.textContent = 'Есть изменения — нажмите «Сохранить режим»';
@@ -2294,14 +2351,15 @@ $('journal-policy-form') && ($('journal-policy-form').onsubmit = async event => 
   const current = cabinetData?.journalPolicy?.mode === 'personal' ? 'personal' : 'standard';
   if (mode === current) { journalPolicyDirty = false; if (status) status.textContent = 'Изменений нет'; return; }
   const message = mode === 'personal'
-    ? 'Включить персональные права? Журнал, аналитика и мониторинг станут доступны только после входа. Всем существующим сотрудникам будет назначен полный доступ к журналу; затем его можно ограничить в карточке каждого кабинета.'
+    ? 'Включить персональные права? Журнал, аналитика и мониторинг станут доступны только после входа. При первой активации всем существующим сотрудникам будет назначен полный доступ к журналу; ранее настроенные ограничения сохраняются.'
     : 'Отключить персональные права? Ограничения перестанут применяться, разделы вернутся к обычным переключателям, некоторые данные могут стать доступны гостям.';
   if (!confirm(message)) return;
   journalPolicySaving = true; if (submit) submit.disabled = true;
   try {
     const data = await cabinetPost('saveJournalMode', { mode,
-      expectedRevision: Number(cabinetData?.journalPolicy?.revision || 0) });
+      expectedRevision: Number(journalPolicyBaseRevision || 0) });
     journalPolicyDirty = false;
+    journalPolicyBaseRevision = Number(data.journalPolicy?.revision || 0);
     if (cabinetData) cabinetData.journalPolicy = data.journalPolicy;
     if (status) status.textContent = 'Сохранено';
     toast('Режим доступа к журналу сохранён');

@@ -20,7 +20,7 @@ if ($_GET) {
 }
 try {
     $store = cdr_operators_store();
-    $policy = cdr_operators_policy($store);
+    $policy = cdr_access_policy_state($store);
 } catch (Throwable $error) {
     error_log('cdrviewer access: ' . $error->getMessage());
     cdr_json(503, ['error' => 'Настройки доступа временно недоступны']);
@@ -56,7 +56,7 @@ if ($personal) {
 }
 if ($section === 'monitoring') {
     if (!$canMonitoring) {
-        cdr_json($personal ? 403 : 401, ['error' => 'Раздел доступен после входа']);
+        cdr_json($personal ? ($user === null ? 401 : 403) : 401, ['error' => 'Раздел доступен после входа']);
     }
     $mode = 'monitoring';
 } elseif ($section === 'directory') {
@@ -66,7 +66,7 @@ if ($section === 'monitoring') {
     $mode = 'directory';
 } else {
     if (!$canMonitoring && !$canDirectory) {
-        cdr_json($personal ? 403 : 401, ['error' => 'Раздел доступен после входа']);
+        cdr_json($personal ? ($user === null ? 401 : 403) : 401, ['error' => 'Раздел доступен после входа']);
     }
     $mode = $canMonitoring && $canDirectory ? 'both' : ($canMonitoring ? 'monitoring' : 'directory');
 }
@@ -133,16 +133,20 @@ if ($personal) {
         if (!empty($scope['isAll']) || !empty($scope['isAdmin'])) {
             // Full scope keeps the snapshot intact.
         } else {
-            foreach ($queue['extensions'] as &$item) {
-                if (!cdr_scope_allows_extension($scope, (string) ($item['extension'] ?? ''))) {
+            $filteredExtensions = [];
+            foreach ($queue['extensions'] as $item) {
+                $allowed = cdr_scope_allows_extension($scope, (string) ($item['extension'] ?? ''));
+                if (!$allowed && $mode === 'monitoring') continue;
+                if (!$allowed) {
                     $item['online'] = null;
                     $item['channelStatus'] = null;
                     $item['statusVisible'] = false;
                 } else {
                     $item['statusVisible'] = true;
                 }
+                $filteredExtensions[] = $item;
             }
-            unset($item);
+            $queue['extensions'] = $filteredExtensions;
         }
     }
 }

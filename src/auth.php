@@ -179,7 +179,8 @@ function cdr_admin_user(string $login, array $user, array $departments = []): ar
     $public = cdr_public_user($login, $user);
     $parsed = cdr_journal_access_parse($user['journalAccess'] ?? null, (string) $user['extension']);
     $access = $public['admin'] ? cdr_journal_access_all() : $parsed['access'];
-    return [...$public, 'journalAccess' => $access,
+    return [...$public, 'accountId' => (string) ($user['accountId'] ?? ''),
+        'journalAccess' => $access,
         'journalRevision' => (int) ($user['journalRevision'] ?? 0),
         'journalLabel' => $public['admin'] ? CDR_JOURNAL_MODES['all'] : cdr_journal_access_label($access, $departments),
         'journalError' => $parsed['ok'] ? '' : $parsed['error']];
@@ -253,8 +254,13 @@ function cdr_user_save(array $input, ?array $extensions, ?array $validDepartment
     if ($expectedRevision !== null && (!is_int($expectedRevision) || $expectedRevision < 0)) {
         throw new DomainException('Некорректная версия настроек доступа');
     }
+    $expectedAccountId = $input['expectedAccountId'] ?? null;
+    if ($expectedAccountId !== null && (!is_string($expectedAccountId)
+        || ($expectedAccountId !== '' && !preg_match('/^[a-f0-9]{16,64}$/D', $expectedAccountId)))) {
+        throw new DomainException('Некорректный идентификатор кабинета');
+    }
     return cdr_users_update(function (array &$users) use ($login, $name, $extension, $create, $hash, $role,
-        $input, $hasJournalInput, $validDepartmentIds, $expectedRevision) {
+        $input, $hasJournalInput, $validDepartmentIds, $expectedRevision, $expectedAccountId) {
         if ($create === isset($users[$login])) {
             throw new DomainException($create ? 'Такой логин уже есть' : 'Кабинет не найден');
         }
@@ -269,6 +275,10 @@ function cdr_user_save(array $input, ?array $extensions, ?array $validDepartment
             && (int) ($existing['journalRevision'] ?? 0) !== $expectedRevision) {
             throw new DomainException('Настройки доступа уже изменены другим администратором — обновите кабинет');
         }
+        if ($expectedAccountId !== null && $existing !== null
+            && (string) ($existing['accountId'] ?? '') !== $expectedAccountId) {
+            throw new DomainException('Кабинет уже изменён или пересоздан — обновите список');
+        }
         $user = $existing ?? ['token' => bin2hex(random_bytes(16))];
         $previousRole = $existing !== null ? ($login === 'admin' ? 'admin' : cdr_user_role($existing)) : null;
         $newRole = $role ?? ($existing !== null ? cdr_user_role($existing) : 'operator');
@@ -277,14 +287,15 @@ function cdr_user_save(array $input, ?array $extensions, ?array $validDepartment
         }
         if ($newRole === 'admin') {
             $journalAccess = cdr_journal_access_all();
+        } elseif ($existing !== null && $previousRole === 'admin') {
+            // A demoted administrator must never inherit the previous full-access rule.
+            $journalAccess = cdr_journal_access_none();
         } elseif ($hasJournalInput) {
             $journalAccess = cdr_journal_access_normalize($input['journalAccess'], $extension,
                 $validDepartmentIds ?? []);
-        } elseif ($existing !== null && $previousRole !== 'admin' && isset($existing['journalAccess'])
+        } elseif ($existing !== null && isset($existing['journalAccess'])
             && is_array($existing['journalAccess'])) {
             $journalAccess = $existing['journalAccess'];
-        } elseif ($existing !== null && $previousRole === 'admin') {
-            $journalAccess = cdr_journal_access_none();
         } else {
             $journalAccess = cdr_journal_access_none();
         }

@@ -120,7 +120,7 @@ function cdr_monitor_start(array $user, string $extension, string $mode, ?array 
     }
     try {
         $store = cdr_operators_store();
-        $policy = cdr_operators_policy($store);
+        $policy = cdr_access_policy_state($store);
         if (($policy['mode'] ?? 'standard') === 'personal' && $scope === null) {
             $stored = $store['users'][(string) ($user['login'] ?? '')] ?? null;
             $scope = cdr_journal_scope_for_user($user, is_array($stored) ? $stored : null, $store);

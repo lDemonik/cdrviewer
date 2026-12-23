@@ -20,6 +20,38 @@ class CdrAccessConflictException extends DomainException
 {
 }
 
+/** Independent marker that personal rights were activated at least once. */
+function cdr_access_policy_marker(): bool
+{
+    $file = cdr_data_dir() . '/access.json';
+    if (!is_file($file)) return false;
+    try {
+        $data = cdr_json_read('access');
+        return ($data['journalPolicyVersion'] ?? 0) === 1;
+    } catch (Throwable) {
+        return false;
+    }
+}
+
+function cdr_access_mark_policy(): void
+{
+    cdr_locked('access', static function (): void {
+        $sections = cdr_access_settings();
+        cdr_json_write('access', ['journalPolicyVersion' => 1, 'sections' => $sections]);
+    });
+}
+
+/** Policy reader that treats a missing policy after activation as a closed recovery state. */
+function cdr_access_policy_state(?array $store = null): array
+{
+    $store ??= cdr_operators_store();
+    $policy = cdr_operators_policy($store);
+    if ($policy['version'] === 0 && cdr_access_policy_marker()) {
+        return ['version' => 1, 'mode' => 'personal', 'revision' => 0, 'initialized' => true, 'recovery' => true];
+    }
+    return $policy;
+}
+
 function cdr_access_defaults(): array
 {
     return array_fill_keys(array_keys(CDR_ACCESS_SECTIONS), false);
@@ -58,9 +90,9 @@ function cdr_access_settings_strict(): array
         }
         $settings = cdr_access_defaults();
         foreach (array_keys(CDR_ACCESS_SECTIONS) as $section) {
-            if (array_key_exists($section, $stored) && is_bool($stored[$section])) {
-                $settings[$section] = $stored[$section];
-            }
+            if (!array_key_exists($section, $stored)) continue;
+            if (!is_bool($stored[$section])) throw new RuntimeException('Invalid access section value');
+            $settings[$section] = $stored[$section];
         }
         return $settings;
     } catch (Throwable $error) {
@@ -82,12 +114,13 @@ function cdr_access_effective_sections(array $sections, array $policy): array
 function cdr_access_requires(string $section): bool
 {
     try {
-        $policy = cdr_operators_policy(cdr_operators_store());
+        $policy = cdr_access_policy_state();
     } catch (Throwable) {
         $policy = ['mode' => 'personal'];
     }
     $settings = ($policy['mode'] ?? 'standard') === 'personal'
         ? cdr_access_settings_strict() : cdr_access_settings();
+    $settings = cdr_access_effective_sections($settings, $policy);
     if (!array_key_exists($section, $settings)) {
         return true;
     }
@@ -98,7 +131,7 @@ function cdr_access_can_view(string $section, ?array $user): bool
 {
     try {
         $store = cdr_operators_store();
-        $policy = cdr_operators_policy($store);
+        $policy = cdr_access_policy_state($store);
     } catch (Throwable) {
         return false;
     }
@@ -133,7 +166,9 @@ function cdr_access_save(mixed $input): array
         foreach ($input as $section => $value) {
             $settings[$section] = $value;
         }
-        cdr_json_write('access', ['sections' => $settings]);
+        $payload = ['sections' => $settings];
+        if (cdr_access_policy_marker()) $payload['journalPolicyVersion'] = 1;
+        cdr_json_write('access', $payload);
         return $settings;
     });
 }
@@ -158,7 +193,7 @@ function cdr_access_guard(string $section): ?array
     }
     try {
         $store = cdr_operators_store();
-        $policy = cdr_operators_policy($store);
+        $policy = cdr_access_policy_state($store);
         $personal = ($policy['mode'] ?? 'standard') === 'personal';
         $sections = $personal ? cdr_access_settings_strict() : cdr_access_settings();
     } catch (Throwable $error) {
@@ -183,7 +218,7 @@ function cdr_access_guard(string $section): ?array
  */
 function cdr_journal_scope_for_user(?array $user, ?array $storedUser, array $store): array
 {
-    $policy = cdr_operators_policy($store);
+    $policy = cdr_access_policy_state($store);
     if (($policy['mode'] ?? 'standard') !== 'personal') {
         return cdr_journal_scope_all();
     }
@@ -253,7 +288,7 @@ function cdr_journal_scope_for_user(?array $user, ?array $storedUser, array $sto
 function cdr_access_context_for_user(?array $user): array
 {
     $store = cdr_operators_store();
-    $policy = cdr_operators_policy($store);
+    $policy = cdr_access_policy_state($store);
     $personal = ($policy['mode'] ?? 'standard') === 'personal';
     $sections = $personal ? cdr_access_settings_strict() : cdr_access_settings();
     $sections = cdr_access_effective_sections($sections, $policy);
@@ -306,7 +341,7 @@ function cdr_access_change_mode(string $mode, int $expectedRevision): array
         throw new DomainException('Неизвестный режим доступа');
     }
     return cdr_operators_store_update(function (array &$store) use ($mode, $expectedRevision): array {
-        $policy = cdr_operators_policy($store);
+        $policy = cdr_access_policy_state($store);
         if ($policy['revision'] !== $expectedRevision) {
             throw new CdrAccessConflictException('Настройки режима уже изменены — обновите кабинет');
         }
@@ -314,8 +349,15 @@ function cdr_access_change_mode(string $mode, int $expectedRevision): array
         if ($mode === 'standard' && !$policy['initialized']) {
             return ['policy' => $policy, 'migratedUsers' => 0];
         }
+        if ($mode === 'personal' || !empty($policy['recovery'])) {
+            // The marker is written before operators.json so losing it later fails closed.
+            cdr_access_mark_policy();
+        }
         $migrated = 0;
-        if ($mode === 'personal' && !$policy['initialized']) {
+        if (!empty($policy['recovery'])) {
+            $store['journalPolicy'] = ['version' => 1, 'mode' => $mode,
+                'revision' => max(1, $policy['revision'] + 1)];
+        } elseif ($mode === 'personal' && !$policy['initialized']) {
             foreach ($store['users'] as $login => &$user) {
                 if (!isset($user['accountId']) || !is_string($user['accountId'])) {
                     $user['accountId'] = cdr_account_id_new();
@@ -338,6 +380,6 @@ function cdr_access_change_mode(string $mode, int $expectedRevision): array
             $store['journalPolicy'] = ['version' => 1, 'mode' => $mode,
                 'revision' => $policy['revision'] + 1];
         }
-        return ['policy' => cdr_operators_policy($store), 'migratedUsers' => $migrated];
+        return ['policy' => cdr_access_policy_state($store), 'migratedUsers' => $migrated];
     });
 }

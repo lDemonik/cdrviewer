@@ -95,8 +95,8 @@ function cdr_filter_template_filters(mixed $input): array
     return $result;
 }
 
-/** Everyone may read templates; only the author may delete one. */
-function cdr_filter_templates(?string $login): array
+/** Templates with an ownerId belong to that account; legacy templates stay shared. */
+function cdr_filter_templates(?string $login, ?string $ownerId = null, bool $personalLimited = false): array
 {
     $stored = cdr_json_read('filter-templates')['templates'] ?? [];
     if (!is_array($stored)) {
@@ -109,21 +109,28 @@ function cdr_filter_templates(?string $login): array
             || !is_string($template['createdAt'] ?? null) || !is_array($template['filters'] ?? null)) {
             continue;
         }
+        $templateOwner = is_string($template['ownerId'] ?? null) ? $template['ownerId'] : '';
+        if ($templateOwner !== '') {
+            if ($ownerId === null || $ownerId === '' || $templateOwner !== $ownerId) continue;
+        } elseif ($personalLimited) {
+            continue;
+        }
         try {
             // The CDR row limit no longer exists; older templates stay usable without it.
             $filters = cdr_filter_template_filters(array_diff_key($template['filters'], ['limit' => true]));
         } catch (DomainException) {
             continue;
         }
+        $canDelete = $login !== null && ($templateOwner !== '' ? $templateOwner === $ownerId : $template['createdBy'] === $login);
         $items[] = ['id' => $id, 'name' => $template['name'], 'filters' => $filters,
             'createdBy' => $template['createdBy'], 'createdAt' => $template['createdAt'],
-            'canDelete' => $login !== null && $template['createdBy'] === $login];
+            'canDelete' => $canDelete];
     }
     usort($items, static fn($a, $b) => [$a['createdBy'], $a['name']] <=> [$b['createdBy'], $b['name']]);
     return $items;
 }
 
-function cdr_filter_template_save(string $login, mixed $name, mixed $filters): array
+function cdr_filter_template_save(string $login, mixed $name, mixed $filters, ?string $ownerId = null): array
 {
     if (!is_string($name) || !preg_match('/^[^\x00-\x1F\x7F]{1,60}$/uD', trim($name)) || strlen($name) > 180) {
         throw new DomainException('Название шаблона должно содержать от 1 до 60 символов');
@@ -132,13 +139,18 @@ function cdr_filter_template_save(string $login, mixed $name, mixed $filters): a
     $filters = cdr_filter_template_filters($filters);
     $id = bin2hex(random_bytes(16));
     $template = ['name' => $name, 'filters' => $filters, 'createdBy' => $login, 'createdAt' => gmdate('c')];
-    cdr_locked('filter-templates', function () use ($login, $id, $template) {
+    if ($ownerId !== null && $ownerId !== '') $template['ownerId'] = $ownerId;
+    cdr_locked('filter-templates', function () use ($login, $id, $template, $ownerId) {
         $stored = cdr_json_read('filter-templates');
         $templates = $stored['templates'] ?? [];
         if (!is_array($templates)) {
             throw new RuntimeException('Invalid filter templates store');
         }
-        $owned = count(array_filter($templates, static fn($item) => is_array($item) && ($item['createdBy'] ?? null) === $login));
+        $owned = count(array_filter($templates, static function ($item) use ($login, $ownerId) {
+            if (!is_array($item)) return false;
+            $owner = is_string($item['ownerId'] ?? null) ? $item['ownerId'] : '';
+            return $owner !== '' && $ownerId !== null ? $owner === $ownerId : ($item['createdBy'] ?? null) === $login;
+        }));
         if (count($templates) >= 100 || $owned >= 20) {
             throw new DomainException('Достигнут лимит сохранённых шаблонов');
         }
@@ -148,18 +160,21 @@ function cdr_filter_template_save(string $login, mixed $name, mixed $filters): a
     return ['id' => $id, ...$template, 'canDelete' => true];
 }
 
-function cdr_filter_template_delete(string $login, mixed $id): void
+function cdr_filter_template_delete(string $login, mixed $id, ?string $ownerId = null): void
 {
     if (!is_string($id) || !preg_match('/^[a-f0-9]{32}$/D', $id)) {
         throw new DomainException('Шаблон не найден');
     }
-    cdr_locked('filter-templates', function () use ($login, $id) {
+    cdr_locked('filter-templates', function () use ($login, $id, $ownerId) {
         $stored = cdr_json_read('filter-templates');
         $templates = $stored['templates'] ?? [];
         if (!is_array($templates) || !isset($templates[$id]) || !is_array($templates[$id])) {
             throw new DomainException('Шаблон не найден');
         }
-        if (($templates[$id]['createdBy'] ?? null) !== $login) {
+        $owner = is_string($templates[$id]['ownerId'] ?? null) ? $templates[$id]['ownerId'] : '';
+        $allowed = $owner !== '' ? ($ownerId !== null && $ownerId !== '' && $owner === $ownerId)
+            : (($templates[$id]['createdBy'] ?? null) === $login);
+        if (!$allowed) {
             throw new DomainException('Удалить шаблон может только его автор');
         }
         unset($templates[$id]);

@@ -58,7 +58,7 @@ maintenance_fixture(function (string $root, string $app): void {
     check($updated['user']['journal']['mode'] === 'departments' && $updated['user']['journal']['canExport']
         && $updated['user']['journal']['canEditComments'], 'Updated rights apply on the next request');
 
-    $staleUser = cabinet_request(422, 'admin', ['action' => 'saveUser', 'create' => false, 'login' => 'op1',
+    $staleUser = cabinet_request(409, 'admin', ['action' => 'saveUser', 'create' => false, 'login' => 'op1',
         'name' => 'Оператор', 'extension' => '1101', 'role' => 'operator', 'password' => '',
         'expectedJournalRevision' => 2, 'journalAccess' => cdr_journal_access_none()]);
     check($staleUser['error'] !== '', 'Stale user rule revision is rejected');
@@ -85,4 +85,11 @@ maintenance_fixture(function (string $root, string $app): void {
     $back = cabinet_request(200, 'admin', ['action' => 'saveJournalMode', 'mode' => 'personal', 'expectedRevision' => 6]);
     check($back['journalPolicy']['mode'] === 'personal' && $back['migratedUsers'] === 0,
         'Re-enabling personal mode does not overwrite configured rules');
+
+    unlink("$root/data/operators.json");
+    $recovery = cabinet_request(200, null, null);
+    check($recovery['setupRequired'] === false && $recovery['user'] === null && $recovery['access']['calls'] === true,
+        'Lost operators.json keeps personal mode closed and blocks first-run setup');
+    $blocked = cabinet_request(503, null, ['action' => 'setup', 'password' => 'new-password']);
+    check(str_contains($blocked['error'], 'operators.json'), 'Recovery refuses to recreate administrator');
 }, true);

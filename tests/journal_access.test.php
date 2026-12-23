@@ -111,6 +111,14 @@ try {
     $scope = cdr_journal_scope_for_user($admin, $store['users']['admin'], $store);
     check($scope['isAll'] && $scope['isAdmin'], 'Administrator always has full access');
 
+    $owner = cdr_user_save(['create' => true, 'login' => 'owner', 'name' => 'Владелец', 'extension' => '',
+        'role' => 'admin', 'password' => 'owner-password'], $known);
+    check($owner['admin'], 'Additional administrator created');
+    cdr_user_save(['login' => 'owner', 'name' => 'Владелец', 'extension' => '', 'role' => 'operator',
+        'password' => '', 'journalAccess' => $all], $known);
+    check(cdr_users()['owner']['journalAccess']['mode'] === 'none',
+        'Demoted administrator does not keep full journal access');
+
     // A broken access store must close sections while personal rules are active.
     file_put_contents("$dir/access.json", '{broken');
     $previousLog = ini_set('error_log', '/dev/null');
@@ -118,6 +126,15 @@ try {
     if ($previousLog !== false) ini_set('error_log', $previousLog);
     check($strict === array_fill_keys(['calls', 'monitoring', 'analytics', 'directory'], true),
         'Broken access store fails closed in personal mode');
+    check(!cdr_journal_access_parse(['mode' => 'departments', 'departmentIds' => [$sales['id']],
+        'includeChildren' => null], '1101')['ok'], 'Broken includeChildren fails closed instead of expanding');
+    // The independent activation marker keeps personal mode closed even if operators.json is lost.
+    file_put_contents("$dir/access.json", json_encode(['journalPolicyVersion' => 1,
+        'sections' => cdr_access_defaults()]));
+    @unlink("$dir/operators.json");
+    $recovery = cdr_access_policy_state();
+    check($recovery['mode'] === 'personal' && !empty($recovery['recovery']), 'Lost policy enters closed recovery mode');
+    check(cdr_access_requires('calls'), 'Recovery mode never reopens calls');
     echo "Journal access checks passed\n";
 } finally {
     array_map('unlink', glob("$dir/{,.}*", GLOB_BRACE) ? array_filter(glob("$dir/{,.}*", GLOB_BRACE), 'is_file') : []);

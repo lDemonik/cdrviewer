@@ -8,8 +8,8 @@
   <meta name="app-version" content="{{APP_VERSION}}">
   <title>CDRViewer · Журнал звонков</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='12' fill='%23123a33'/%3E%3Cpath d='M11 24v-8m6 14V10m6 17V13m6 10v-6' stroke='%238ae3ba' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="./assets/styles.css?v=20261223-56">
-  <script type="module" src="./assets/app.js?v=20261223-53"></script>
+  <link rel="stylesheet" href="./assets/styles.css?v=20261223-57">
+  <script type="module" src="./assets/app.js?v=20261223-54"></script>
 </head>
 <body data-view="calls" data-boot="pending">
   <svg class="icon-library" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -136,18 +136,16 @@
             <label>Роль<select name="role"><option value="operator">Оператор</option><option value="supervisor">Руководитель смены</option><option value="admin">Администратор</option></select><small class="role-hint" id="user-role-hint"></small></label>
             <fieldset id="user-journal-access" class="journal-access-fields" hidden>
               <legend>Журнал звонков: кому и что доступно</legend>
-              <p class="access-note journal-access-hint">Сначала выберите в списке, <strong>какие звонки</strong> видит сотрудник. Галочки ниже область не выбирают: отделы и маски уточняют её, а блок действий разрешает отдельные операции внутри доступных звонков.</p>
+              <p class="access-note journal-access-hint">Область выбирает, какие звонки видит сотрудник. Отделы и маски уточняют её, а разрешения действуют только внутри доступных звонков.</p>
               <label>Область журнала<select id="user-journal-mode" name="journal_mode"><option value="none">Нет доступа</option><option value="own">Только свои звонки</option><option value="all">Все звонки</option><option value="departments">Только выбранные отделы</option><option value="masks">Только номера по маске</option><option value="combined">Отделы + маски</option></select></label>
               <div id="user-journal-departments" class="journal-departments" hidden>
                 <strong class="journal-group-title">Отделы</strong>
-                <small>Отметьте один или несколько отделов — звонки их сотрудников попадут в область доступа.</small>
                 <div id="user-journal-department-list" class="journal-department-list"></div>
               </div>
               <label id="user-journal-children-row" hidden><input type="checkbox" id="user-journal-children" checked> Включать вложенные отделы</label>
-              <label id="user-journal-masks-row" hidden><span class="journal-group-title">Маски внутренних номеров</span><input id="user-journal-masks" name="journal_masks" placeholder="11XX, 21XX, 3001" autocomplete="off" maxlength="400"><small>X — одна цифра, * — продолжение в конце. Например: 11XX, 21XX, 3001</small></label>
+              <label id="user-journal-masks-row" hidden><span class="journal-group-title">Маски внутренних номеров</span><input id="user-journal-masks" name="journal_masks" placeholder="11XX, 21XX, 3001" autocomplete="off" maxlength="400"><small>X — одна цифра, * — в конце. Например: 11XX, 21XX, 3001</small></label>
               <div class="journal-flags-group" id="user-journal-flags-wrap">
-                <strong class="journal-group-title">Разрешить действия с доступными звонками</strong>
-                <small>Эти галочки не расширяют область доступа — они разрешают или запрещают операции с уже доступными звонками.</small>
+                <strong class="journal-group-title">Разрешения на действия</strong>
                 <div class="journal-flags" id="user-journal-flags">
                   <label><input type="checkbox" id="user-journal-listen"> Прослушивать записи</label>
                   <label><input type="checkbox" id="user-journal-download"> Скачивать записи</label>

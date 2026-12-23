@@ -1,4 +1,4 @@
-import { DIRECTIONS, QUEUE_STATUS, queueSummary, localDate, periodDates, duration, talkDurationLabel, escapeHtml as e, callResult, chainLabel } from './domain.js?v=20261223-53';
+import { DIRECTIONS, QUEUE_STATUS, queueSummary, localDate, periodDates, duration, talkDurationLabel, escapeHtml as e, callResult, chainLabel } from './domain.js?v=20261223-54';
 
 const $ = id => document.getElementById(id);
 const icon = (name, className = '') => `<svg class="${className}" aria-hidden="true"><use href="#i-${name}"/></svg>`;
@@ -1889,9 +1889,9 @@ function resetUserForm(user = null) {
 }
 
 var ROLE_HINTS = {
-  operator: 'Оператор: разделы по выданным правам; звонки из адресной книги доступны при привязанном номере. Прослушивание и подсказки (ChanSpy) недоступны.',
-  supervisor: 'Руководитель смены: как оператор, плюс прослушивание (ChanSpy) и подсказки сотруднику (whisper) в разрешённой области; полный журнал автоматически не выдаётся. Звонки из адресной книги доступны.',
-  admin: 'Администратор: полный доступ к журналу, ChanSpy и подсказкам, управление учётными записями, правами журнала, отделами и обслуживанием. Звонки из адресной книги доступны.',
+  operator: 'Оператор — обычный пользователь с выданными правами.',
+  supervisor: 'Руководитель смены — дополнительно прослушивание (ChanSpy) и подсказки сотруднику (whisper) в разрешённой области.',
+  admin: 'Администратор — полные права системы.',
 };
 
 function syncRoleHint() {

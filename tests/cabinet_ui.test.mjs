@@ -335,7 +335,7 @@ test('the cabinet form maps every role and locks the built-in administrator', ()
   open({ login: 'boss', name: 'Boss', extension: '', role: 'admin', admin: true });
   assert.equal(form.elements.role.value, 'admin');
   assert.equal(form.elements.role.disabled, false);
-  assert.match(elements['user-role-hint'].textContent, /Администратор/);
+  assert.equal(elements['user-role-hint'].textContent, 'Администратор — полные права системы.');
 
   open({ login: 'admin', name: 'Администратор', extension: '', role: 'admin', admin: true });
   assert.equal(form.elements.role.value, 'admin');
@@ -344,16 +344,15 @@ test('the cabinet form maps every role and locks the built-in administrator', ()
   open({ login: 'lead', name: 'Lead', extension: '', role: 'supervisor', admin: false });
   assert.equal(form.elements.role.value, 'supervisor');
   assert.equal(form.elements.role.disabled, false);
-  assert.match(elements['user-role-hint'].textContent, /ChanSpy.*подсказки|прослушивание/i);
+  assert.match(elements['user-role-hint'].textContent, /ChanSpy.*whisper/i);
 
   open(null);
   assert.equal(form.elements.role.value, 'operator');
   assert.equal(form.elements.role.disabled, false);
-  assert.match(elements['user-role-hint'].textContent, /ChanSpy.*недоступны/i);
-  assert.match(elements['user-role-hint'].textContent, /адресной книги/);
+  assert.equal(elements['user-role-hint'].textContent, 'Оператор — обычный пользователь с выданными правами.');
   form.elements.role.value = 'supervisor';
   form.elements.role.onchange();
-  assert.match(elements['user-role-hint'].textContent, /полный журнал автоматически не выдаётся/i);
+  assert.match(elements['user-role-hint'].textContent, /Руководитель смены.*ChanSpy/i);
 });
 
 test('renderCabinet hides personal blocks for administrators and keeps statistics for operators', () => {

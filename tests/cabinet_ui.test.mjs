@@ -305,7 +305,8 @@ test('the department panel renders a nested tree and leaves assignments to the a
   assert.match(admin['department-list'].innerHTML, /Розница/);
   assert.match(admin['department-list'].innerHTML, /data-edit-department="retail"/);
   assert.match(admin['department-list'].innerHTML, /data-delete-department="retail"/);
-  assert.match(admin['department-list'].innerHTML, /padding-left:28px/);
+  assert.match(admin['department-list'].innerHTML, /data-depth="1"/);
+  assert.match(styles, /\.department-name-cell\[data-depth="1"\]\{padding-left:28px\}/);
   // The long assignment table moved to the address book; the cabinet keeps only the department tree.
   assert.doesNotMatch(dashboard, /department-assignments/);
   // An operator never sees the panel.

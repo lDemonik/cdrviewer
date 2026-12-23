@@ -527,7 +527,8 @@ test('the department tree covers the root and every nested department with count
   assert.match(content.innerHTML, /class="directory-department nested"[^>]*data-directory-department="retail" data-depth="1"[^>]*><span class="directory-department-name">Розница<\/span><span class="directory-department-count">1<\/span>/);
   // The unassigned inbox sits right below the root and counts the extensions without a department.
   assert.match(content.innerHTML, /data-directory-department="none" data-depth="0"[^>]*><span class="directory-department-name">Без отдела<\/span><span class="directory-department-count">1<\/span>/);
-  assert.match(content.innerHTML, /--department-depth:1/);
+  assert.match(content.innerHTML, /data-depth="1"/);
+  assert.match(styles, /\.directory-department\[data-depth="1"\]\{--department-depth:1\}/);
   assert.match(content.innerHTML, /active/);
   // Nesting is drawn by the indented row and the tree guide, not by invisible non-breaking spaces.
   assert.match(styles, /\.directory-department\.nested::before\{content:"└"/);

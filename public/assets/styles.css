@@ -306,3 +306,28 @@ body:not([data-boot="ready"]) .page-footer{display:none!important}
 .journal-departments label{font-size:11px;color:var(--ink)}
 .journal-access-fields #user-journal-masks-row{padding:var(--ui-control-gap);border:1px solid var(--line);border-radius:var(--ui-radius);background:#fff}
 .journal-preview-actions{display:flex;flex-wrap:wrap;align-items:center;gap:var(--ui-control-gap);font-size:11px;color:#40564b}
+.directory-department[data-depth="1"]{--department-depth:1}
+.directory-department[data-depth="2"]{--department-depth:2}
+.directory-department[data-depth="3"]{--department-depth:3}
+.directory-department[data-depth="4"]{--department-depth:4}
+.directory-department[data-depth="5"]{--department-depth:5}
+.directory-department[data-depth="6"]{--department-depth:6}
+.directory-department[data-depth="7"]{--department-depth:7}
+.directory-department[data-depth="8"]{--department-depth:8}
+.directory-department[data-depth="9"]{--department-depth:9}
+.directory-department[data-depth="10"]{--department-depth:10}
+.directory-department[data-depth="11"]{--department-depth:11}
+.directory-department[data-depth="12"]{--department-depth:12}
+.department-name-cell{padding-left:12px}
+.department-name-cell[data-depth="1"]{padding-left:28px}
+.department-name-cell[data-depth="2"]{padding-left:44px}
+.department-name-cell[data-depth="3"]{padding-left:60px}
+.department-name-cell[data-depth="4"]{padding-left:76px}
+.department-name-cell[data-depth="5"]{padding-left:92px}
+.department-name-cell[data-depth="6"]{padding-left:108px}
+.department-name-cell[data-depth="7"]{padding-left:124px}
+.department-name-cell[data-depth="8"]{padding-left:140px}
+.department-name-cell[data-depth="9"]{padding-left:156px}
+.department-name-cell[data-depth="10"]{padding-left:172px}
+.department-name-cell[data-depth="11"]{padding-left:188px}
+.department-name-cell[data-depth="12"]{padding-left:204px}

@@ -1,4 +1,4 @@
-import { DIRECTIONS, QUEUE_STATUS, queueSummary, localDate, periodDates, duration, talkDurationLabel, escapeHtml as e, callResult, chainLabel } from './domain.js?v=20261221-48';
+import { DIRECTIONS, QUEUE_STATUS, queueSummary, localDate, periodDates, duration, talkDurationLabel, escapeHtml as e, callResult, chainLabel } from './domain.js?v=20261221-49';
 
 const $ = id => document.getElementById(id);
 const icon = (name, className = '') => `<svg class="${className}" aria-hidden="true"><use href="#i-${name}"/></svg>`;
@@ -723,7 +723,7 @@ function renderDirectoryDepartments(departments, selected = '', extensions = [])
     const id = String(item.departmentId ?? '').trim();
     if (id) counts.set(id, (counts.get(id) || 0) + 1);
   });
-  const chip = (id, label, count, active, depth = 0) => `<button type="button" class="directory-department${depth ? ' nested' : ''}${active ? ' active' : ''}" data-directory-department="${e(id)}" data-depth="${depth}" style="--department-depth:${depth}" aria-pressed="${active ? 'true' : 'false'}"><span class="directory-department-name">${label}</span><span class="directory-department-count">${count}</span></button>`;
+  const chip = (id, label, count, active, depth = 0) => `<button type="button" class="directory-department${depth ? ' nested' : ''}${active ? ' active' : ''}" data-directory-department="${e(id)}" data-depth="${depth}" aria-pressed="${active ? 'true' : 'false'}"><span class="directory-department-name">${label}</span><span class="directory-department-count">${count}</span></button>`;
   const chips = [chip('', 'Все абоненты', (extensions || []).length, !selected)];
   // Unassigned extensions are the inbox for distributing the book, so they get their own row.
   const unassigned = (extensions || []).filter(item => !String(item.departmentId ?? '').trim()).length;
@@ -1780,7 +1780,7 @@ function renderDepartmentAdmin(data) {
   });
   $('department-list').innerHTML = tree.length
     ? tree.map(item => {
-        const nameCell = `<td style="padding-left:${12 + item.depth * 16}px">${departmentIndent(item.depth)}${e(item.name)}</td>`;
+        const nameCell = `<td class="department-name-cell" data-depth="${item.depth}">${departmentIndent(item.depth)}${e(item.name)}</td>`;
         return `<tr>${nameCell}<td>${counts.get(item.id) || 0}</td><td class="admin-actions"><button type="button" class="text-button" data-edit-department="${e(item.id)}">Изменить</button><button type="button" class="text-button danger" data-delete-department="${e(item.id)}" data-delete-department-name="${e(item.name)}">Удалить</button></td></tr>`;
       }).join('')
     : `<tr><td colspan="3" class="directory-empty">Отделов пока нет. Добавьте первый отдел ниже</td></tr>`;

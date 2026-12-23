@@ -1,4 +1,4 @@
-import { DIRECTIONS, QUEUE_STATUS, queueSummary, localDate, periodDates, duration, talkDurationLabel, escapeHtml as e, callResult, chainLabel } from './domain.js?v=20261223-56';
+import { DIRECTIONS, QUEUE_STATUS, queueSummary, localDate, periodDates, duration, talkDurationLabel, escapeHtml as e, callResult, chainLabel } from './domain.js?v=20261223-57';
 
 const $ = id => document.getElementById(id);
 const icon = (name, className = '') => `<svg class="${className}" aria-hidden="true"><use href="#i-${name}"/></svg>`;
@@ -1839,6 +1839,9 @@ function renderDepartmentAdmin(data) {
 function renderAdmin(data) {
   $('cabinet-admin').hidden = !data.user.admin;
   if (!data.user.admin) return;
+  if (typeof syncJournalFormPolicy === 'function') {
+    syncJournalFormPolicy(data.journalPolicy?.mode === 'personal', data);
+  }
   const key = JSON.stringify([data.users, data.extensions, data.journalPolicy?.mode]);
   if (key === cabinetUsersKey) return;
   cabinetUsersKey = key;
@@ -1847,15 +1850,6 @@ function renderAdmin(data) {
   const journalLabel = user => user.journalLabel || (user.admin ? 'Все звонки' : 'Нет доступа');
   $('admin-users').innerHTML = data.users.map(user => `<tr><td>${e(user.login)}</td><td>${e(user.name)}</td><td>${e(roleLabel(user))}</td><td>${user.extension ? `${e(user.extension)}${names[user.extension] ? ` · ${e(names[user.extension])}` : ''}` : '—'}</td><td>${e(journalLabel(user))}${user.journalError ? ' · ошибка' : ''}</td><td class="admin-actions"><button type="button" class="text-button" data-edit-user="${e(user.login)}">Изменить</button>${user.login === 'admin' ? '' : `<button type="button" class="text-button danger" data-delete-user="${e(user.login)}">Удалить</button>`}</td></tr>`).join('');
   if (!$('user-form').contains(document.activeElement)) fillExtensions($('user-extension').value);
-  const journalBox = $('user-journal-access');
-  if (journalBox) {
-    const personal = data.journalPolicy?.mode === 'personal';
-    const login = $('user-form').dataset.login;
-    if (personal && !journalEditorDirty && (journalBox.hidden || !login)) {
-      resetJournalAccessForm(login ? data.users.find(user => user.login === login) : null);
-    }
-    journalBox.hidden = !personal;
-  }
 }
 
 function fillExtensions(selected = '') {
@@ -1952,6 +1946,25 @@ function resetJournalAccessForm(user = null) {
   box.dataset.departmentIds = JSON.stringify([...selected]);
   renderJournalAccessFields();
   clearJournalPreview();
+}
+
+function syncJournalFormPolicy(personal = null, data = null) {
+  const box = $('user-journal-access');
+  if (!box) return;
+  const source = data || (typeof cabinetData !== 'undefined' ? cabinetData : null);
+  const isPersonal = personal ?? (source?.journalPolicy?.mode === 'personal');
+  const state = isPersonal ? 'personal' : 'standard';
+  if (box.dataset.policySynced === state && box.hidden !== isPersonal) return;
+  box.dataset.policySynced = state;
+  if (!isPersonal) {
+    box.hidden = true;
+    return;
+  }
+  const wasHidden = box.hidden;
+  const login = $('user-form')?.dataset?.login || '';
+  const user = login && Array.isArray(source?.users) ? source.users.find(item => item.login === login) : null;
+  if (!journalEditorDirty) resetJournalAccessForm(user);
+  box.hidden = false;
 }
 
 function renderJournalDepartmentOptions() {
@@ -2463,6 +2476,9 @@ $('journal-policy-form') && ($('journal-policy-form').onsubmit = async event => 
     journalPolicyDirty = false;
     journalPolicyBaseRevision = Number(data.journalPolicy?.revision || 0);
     if (cabinetData) cabinetData.journalPolicy = data.journalPolicy;
+    if (typeof syncJournalFormPolicy === 'function') {
+      syncJournalFormPolicy(mode === 'personal', cabinetData || undefined);
+    }
     if (status) status.textContent = 'Сохранено';
     toast('Режим доступа к журналу сохранён');
     await loadAccount();

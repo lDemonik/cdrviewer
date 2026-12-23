@@ -588,3 +588,22 @@ test('help button and its modal are removed from the interface', () => {
   assert.ok(!dashboard.includes('id="info-dialog"'));
   assert.ok(!source.includes("$('help').onclick"));
 });
+
+test('switching to personal mode shows the journal area in the open form without reload', () => {
+  const sync = source.slice(source.indexOf('function syncJournalFormPolicy('), source.indexOf('\nfunction renderJournalDepartmentOptions'));
+  assert.ok(sync.length > 50);
+  const box = { hidden: true, dataset: {} };
+  const form = { dataset: { login: '' } };
+  const resets = [];
+  const elements = { 'user-journal-access': box, 'user-form': form };
+  const context = { $: id => elements[id], cabinetData: { journalPolicy: { mode: 'standard' }, users: [] },
+    journalEditorDirty: false, resetJournalAccessForm: user => resets.push(user) };
+  runInNewContext(`${sync}\nsyncJournalFormPolicy(true, { journalPolicy: { mode: 'personal' }, users: [] });`, context);
+  assert.equal(box.hidden, false);
+  assert.equal(resets.length, 1);
+  assert.match(source, /syncJournalFormPolicy\(mode === 'personal'/);
+  runInNewContext(`syncJournalFormPolicy(true, { journalPolicy: { mode: 'personal' }, users: [] });`, context);
+  assert.equal(resets.length, 1, 'unchanged policy does not reset the form on every poll');
+  runInNewContext(`syncJournalFormPolicy(false, { journalPolicy: { mode: 'standard' }, users: [] });`, context);
+  assert.equal(box.hidden, true);
+});

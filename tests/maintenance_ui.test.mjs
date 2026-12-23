@@ -552,7 +552,7 @@ for (const [id, action, ms, message] of [
       signal.addEventListener('abort', () => reject(signal.reason), { once: true });
     }));
     const pending = $(id).onclick();
-    const signal = post(1, action);
+    const signal = post(1, action, action === 'checkVersion' ? { refresh: true } : {});
     assert.equal($(id).disabled, true);
     assert.equal(signal.aborted, false);
     fire(ms);
@@ -663,7 +663,7 @@ test('manual version checks render cache metadata and hide the command for non-u
   context.checkApplicationVersion();
   await pending;
   assert.equal(requests.length, 2);
-  post(1, 'checkVersion');
+  post(1, 'checkVersion', { refresh: true });
   assert.equal($('version-current').textContent, update.current);
   assert.equal($('version-result').hidden, false);
   assert.match($('version-summary').textContent, /Доступна версия 0\.5\.0/);

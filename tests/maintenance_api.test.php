@@ -76,6 +76,8 @@ maintenance_fixture(function (string $root, string $app): void {
     $result = request(200, 'admin', ['action' => 'checkVersion']);
     check($result === array_replace($cached, ['cached' => true]) && $result['dateSource'] === 'release',
         'Version action reads local cache and preserves date provenance');
+    $badRefresh = request(400, 'admin', ['action' => 'checkVersion', 'refresh' => 'yes']);
+    check($badRefresh['error'] !== '', 'Refresh flag must be boolean');
     cdr_maintenance_throttle('backup_create', 'operator');
     for ($i = 1; $i < 20; $i++) cdr_maintenance_throttle('backup_download', 'admin');
     for ($i = 3; $i < 20; $i++) cdr_maintenance_throttle('backup_delete', 'admin');

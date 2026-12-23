@@ -371,8 +371,10 @@ try {
         cdr_json(200, cdr_backup_delete($data['name'] ?? null));
     }
     if ($action === 'checkVersion') {
+        $refresh = $data['refresh'] ?? false;
+        if (!is_bool($refresh)) cdr_json(400, ['error' => 'Некорректный параметр проверки версии']);
         cdr_maintenance_throttle('version_check', $user['login']);
-        cdr_json(200, cdr_release_check());
+        cdr_json(200, cdr_release_check(null, null, null, !$refresh));
     }
     if ($action === 'saveUser') {
         $login = strtolower(is_string($data['login'] ?? null) ? trim($data['login']) : '');

@@ -1,4 +1,4 @@
-import { DIRECTIONS, QUEUE_STATUS, queueSummary, localDate, periodDates, duration, talkDurationLabel, escapeHtml as e, callResult, chainLabel } from './domain.js?v=20261223-58';
+import { DIRECTIONS, QUEUE_STATUS, queueSummary, localDate, periodDates, duration, talkDurationLabel, escapeHtml as e, callResult, chainLabel } from './domain.js?v=20261223-59';
 
 const $ = id => document.getElementById(id);
 const icon = (name, className = '') => `<svg class="${className}" aria-hidden="true"><use href="#i-${name}"/></svg>`;
@@ -2886,7 +2886,7 @@ async function checkApplicationVersion() {
   maintenanceState.versionResult = null;
   renderMaintenanceVersion();
   try {
-    const data = await maintenancePost('checkVersion', {}, controller.signal);
+    const data = await maintenancePost('checkVersion', { refresh: true }, controller.signal);
     if (maintenanceState.owner !== owner || maintenanceState.generation !== generation) return;
     if (typeof data.status !== 'string' || typeof data.current !== 'string') throw new Error('Сервер вернул некорректный результат проверки версии');
     maintenanceState.versionResult = data;

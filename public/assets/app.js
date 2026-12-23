@@ -1,4 +1,4 @@
-import { DIRECTIONS, QUEUE_STATUS, queueSummary, localDate, periodDates, duration, talkDurationLabel, escapeHtml as e, callResult, chainLabel } from './domain.js?v=20261221-46';
+import { DIRECTIONS, QUEUE_STATUS, queueSummary, localDate, periodDates, duration, talkDurationLabel, escapeHtml as e, callResult, chainLabel } from './domain.js?v=20261221-48';
 
 const $ = id => document.getElementById(id);
 const icon = (name, className = '') => `<svg class="${className}" aria-hidden="true"><use href="#i-${name}"/></svg>`;
@@ -418,6 +418,11 @@ function setCabinetStatsPeriod(period) {
 }
 
 async function loadCabinetStats() {
+  if (account.user?.admin) {
+    cabinetStatsLoading = false;
+    if ($('cabinet-stats')) $('cabinet-stats').hidden = true;
+    return;
+  }
   cabinetStatsLoading = true;
   const finish = () => { if (typeof cabinetStatsLoading === 'boolean') cabinetStatsLoading = false; };
   if (!account.user?.extension) {
@@ -1866,14 +1871,14 @@ function resetJournalAccessForm(user = null) {
 }
 
 function renderJournalDepartmentOptions() {
-  const container = $('user-journal-departments');
+  const container = $('user-journal-department-list');
   if (!container) return;
   const selected = new Set();
   try { JSON.parse($('user-journal-access')?.dataset?.departmentIds || '[]').forEach(id => selected.add(String(id))); } catch { /* ignore */ }
   const departments = Array.isArray(cabinetData?.departments) ? cabinetData.departments : [];
   const tree = typeof departmentTree === 'function' ? departmentTree(departments) : departments;
   container.innerHTML = tree.length
-    ? tree.map(item => `<label style="padding-left:${item.depth * 16}px"><input type="checkbox" data-journal-department value="${e(item.id)}"${selected.has(String(item.id)) ? ' checked' : ''}>${e(item.name)}</label>`).join('')
+    ? tree.map(item => `<label><input type="checkbox" data-journal-department value="${e(item.id)}"${selected.has(String(item.id)) ? ' checked' : ''}>${departmentIndent(item.depth)}${e(item.name)}</label>`).join('')
     : '<span class="access-note">Отделов пока нет</span>';
 }
 
@@ -1890,6 +1895,8 @@ function renderJournalAccessFields() {
   if (departments) { departments.hidden = !usesDepartments; if (usesDepartments) renderJournalDepartmentOptions(); }
   if (childrenRow) childrenRow.hidden = !usesDepartments;
   if (masksRow) masksRow.hidden = !usesMasks;
+  const flagsWrap = $('user-journal-flags-wrap'); if (flagsWrap) flagsWrap.hidden = mode === 'none';
+  const previewActions = $('user-journal-preview-actions'); if (previewActions) previewActions.hidden = mode === 'none';
   const listen = $('user-journal-listen'), download = $('user-journal-download');
   const read = $('user-journal-read-comments'), edit = $('user-journal-edit-comments');
   if (listen && download) {
@@ -2003,18 +2010,25 @@ function renderAccessAdmin(data) {
 }
 
 function renderCabinet() {
-  const data = cabinetData;
-  $('profile-content').innerHTML = renderProfile(data);
-  const cabinetQueues = liveFiltered(data.queues || [], [], '', queueStatusFilter).queues;
-  if (Array.isArray(data.queues) && (cabinetQueues.length || queueStatusFilter)) renderQueues(cabinetQueues, 'cabinet-queue', data.user.extension, Boolean(queueStatusFilter));
-  else if (data.user.extension && !data.queueError) $('cabinet-queue').innerHTML = '<p class="queue-placeholder">Вы не входите ни в одну очередь</p>';
-  else $('cabinet-queue').innerHTML = `<p class="queue-placeholder">${e(data.queueError || 'Состояние очереди недоступно')}</p>`;
+  const data = cabinetData, isAdmin = Boolean(data.user.admin);
+  const grid = $('cabinet-grid');
+  if (grid) grid.hidden = isAdmin;
+  if (isAdmin) {
+    $('profile-content').innerHTML = '';
+    $('cabinet-queue').innerHTML = '';
+  } else {
+    $('profile-content').innerHTML = renderProfile(data);
+    const cabinetQueues = liveFiltered(data.queues || [], [], '', queueStatusFilter).queues;
+    if (Array.isArray(data.queues) && (cabinetQueues.length || queueStatusFilter)) renderQueues(cabinetQueues, 'cabinet-queue', data.user.extension, Boolean(queueStatusFilter));
+    else if (data.user.extension && !data.queueError) $('cabinet-queue').innerHTML = '<p class="queue-placeholder">Вы не входите ни в одну очередь</p>';
+    else $('cabinet-queue').innerHTML = `<p class="queue-placeholder">${e(data.queueError || 'Состояние очереди недоступно')}</p>`;
+  }
   renderAdmin(data);
   renderAccessAdmin(data);
   renderDepartmentAdmin(data);
   if (typeof renderMaintenanceAdmin === 'function') renderMaintenanceAdmin(data);
-  $('cabinet-stats').hidden = false;
-  renderCabinetStats();
+  $('cabinet-stats').hidden = isAdmin;
+  if (!isAdmin) renderCabinetStats();
 }
 
 async function loadCabinet() {
@@ -2077,7 +2091,7 @@ async function loadCabinet() {
     if (data.access !== undefined) account.access = data.access;
     renderAccount();
     renderCabinet();
-    if (view === 'cabinet') {
+    if (view === 'cabinet' && !data.user.admin) {
       const statsKey = `${data.user.login || ''}|${data.user.extension || ''}`;
       if (typeof cabinetStatsKey !== 'string') cabinetStatsKey = '';
       if (statsKey !== cabinetStatsKey) {
@@ -2122,7 +2136,7 @@ function stopCabinet() {
 
 function refreshCabinet() {
   stopCabinet(); cabinetController = null; loadCabinet();
-  loadCabinetStats();
+  if (!account.user?.admin) loadCabinetStats();
 }
 
 document.querySelectorAll('[data-cabinet-period]').forEach(button => button.onclick = () => { setCabinetStatsPeriod(button.dataset.cabinetPeriod); loadCabinetStats(); });

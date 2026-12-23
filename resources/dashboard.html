@@ -8,8 +8,8 @@
   <meta name="app-version" content="{{APP_VERSION}}">
   <title>CDRViewer · Журнал звонков</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='12' fill='%23123a33'/%3E%3Cpath d='M11 24v-8m6 14V10m6 17V13m6 10v-6' stroke='%238ae3ba' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="./assets/styles.css?v=20261221-51">
-  <script type="module" src="./assets/app.js?v=20261221-46"></script>
+  <link rel="stylesheet" href="./assets/styles.css?v=20261221-53">
+  <script type="module" src="./assets/app.js?v=20261221-48"></script>
 </head>
 <body data-view="calls" data-boot="pending">
   <svg class="icon-library" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -115,7 +115,7 @@
 
       </section>
       <section id="cabinet-view" hidden aria-label="Личный кабинет">
-        <div class="cabinet-grid">
+        <div class="cabinet-grid" id="cabinet-grid">
           <section class="panel cabinet-profile" aria-labelledby="profile-title">
             <div class="queue-heading"><div><h2 id="profile-title">Мой номер</h2><span class="queue-interval">каждые 5 с</span></div><div class="queue-tools"><span id="cabinet-updated" role="status">Ожидание обновления</span></div></div>
             <p class="queue-error" id="cabinet-error" role="alert" hidden></p>
@@ -136,19 +136,28 @@
             <label>Номер<select name="extension" id="user-extension"></select></label>
             <label>Роль<select name="role"><option value="operator">Оператор</option><option value="supervisor">Руководитель смены</option><option value="admin">Администратор</option></select></label>
             <fieldset id="user-journal-access" class="journal-access-fields" hidden>
-              <legend>Доступ к журналу звонков</legend>
-              <label>Область<select id="user-journal-mode" name="journal_mode"><option value="none">Нет доступа</option><option value="own">Только свои звонки</option><option value="all">Все звонки</option><option value="departments">Выбранные отделы</option><option value="masks">По маске номеров</option><option value="combined">Отделы и маски</option></select></label>
-              <div id="user-journal-departments" class="journal-departments" hidden></div>
-              <label id="user-journal-children-row" hidden><input type="checkbox" id="user-journal-children" checked> Включать вложенные отделы</label>
-              <label id="user-journal-masks-row" hidden>Маски номеров<input id="user-journal-masks" name="journal_masks" placeholder="11XX, 21XX, 3001" autocomplete="off" maxlength="400"><small>X — одна цифра, * — продолжение в конце. Например: 11XX, 21XX, 3001</small></label>
-              <div class="journal-flags" id="user-journal-flags">
-                <label><input type="checkbox" id="user-journal-listen"> Прослушивание записей</label>
-                <label><input type="checkbox" id="user-journal-download"> Скачивание записей</label>
-                <label><input type="checkbox" id="user-journal-read-comments"> Чтение комментариев</label>
-                <label><input type="checkbox" id="user-journal-edit-comments"> Изменение комментариев</label>
-                <label><input type="checkbox" id="user-journal-export"> Экспорт CSV</label>
+              <legend>Журнал звонков: кому и что доступно</legend>
+              <p class="access-note journal-access-hint">Сначала выберите в списке, <strong>какие звонки</strong> видит сотрудник. Галочки ниже область не выбирают: отделы и маски уточняют её, а блок действий разрешает отдельные операции внутри доступных звонков.</p>
+              <label>Область журнала<select id="user-journal-mode" name="journal_mode"><option value="none">Нет доступа</option><option value="own">Только свои звонки</option><option value="all">Все звонки</option><option value="departments">Только выбранные отделы</option><option value="masks">Только номера по маске</option><option value="combined">Отделы + маски</option></select></label>
+              <div id="user-journal-departments" class="journal-departments" hidden>
+                <strong class="journal-group-title">Отделы</strong>
+                <small>Отметьте один или несколько отделов — звонки их сотрудников попадут в область доступа.</small>
+                <div id="user-journal-department-list" class="journal-department-list"></div>
               </div>
-              <div class="journal-preview-actions"><button type="button" class="text-button" id="user-journal-preview">Проверить доступ</button><span id="user-journal-preview-result" role="status"></span></div>
+              <label id="user-journal-children-row" hidden><input type="checkbox" id="user-journal-children" checked> Включать вложенные отделы</label>
+              <label id="user-journal-masks-row" hidden><span class="journal-group-title">Маски внутренних номеров</span><input id="user-journal-masks" name="journal_masks" placeholder="11XX, 21XX, 3001" autocomplete="off" maxlength="400"><small>X — одна цифра, * — продолжение в конце. Например: 11XX, 21XX, 3001</small></label>
+              <div class="journal-flags-group" id="user-journal-flags-wrap">
+                <strong class="journal-group-title">Разрешить действия с доступными звонками</strong>
+                <small>Эти галочки не расширяют область доступа — они разрешают или запрещают операции с уже доступными звонками.</small>
+                <div class="journal-flags" id="user-journal-flags">
+                  <label><input type="checkbox" id="user-journal-listen"> Прослушивать записи</label>
+                  <label><input type="checkbox" id="user-journal-download"> Скачивать записи</label>
+                  <label><input type="checkbox" id="user-journal-read-comments"> Читать комментарии</label>
+                  <label><input type="checkbox" id="user-journal-edit-comments"> Изменять комментарии</label>
+                  <label><input type="checkbox" id="user-journal-export"> Экспортировать CSV</label>
+                </div>
+              </div>
+              <div class="journal-preview-actions" id="user-journal-preview-actions"><button type="button" class="text-button" id="user-journal-preview">Проверить доступ</button><span id="user-journal-preview-result" role="status"></span></div>
               <p class="access-note" id="user-journal-warning" hidden></p>
             </fieldset>
             <label><span id="user-password-label">Пароль</span><input name="password" type="password" minlength="4" maxlength="200" autocomplete="new-password" required></label>

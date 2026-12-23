@@ -347,10 +347,11 @@ test('the cabinet form maps every role and locks the built-in administrator', ()
   assert.equal(form.elements.role.disabled, false);
 });
 
-test('renderCabinet keeps statistics for administrators and operators', () => {
+test('renderCabinet hides personal blocks for administrators and keeps statistics for operators', () => {
   const renderCabinet = source.slice(source.indexOf('function renderCabinet()'), source.indexOf('\nasync function loadCabinet('));
   const calls = [];
   const elements = {
+    'cabinet-grid': { hidden: false },
     'profile-content': { innerHTML: '' },
     'cabinet-queue': { innerHTML: '' },
     'cabinet-stats': { hidden: true },
@@ -369,18 +370,22 @@ test('renderCabinet keeps statistics for administrators and operators', () => {
     $: id => elements[id],
   };
   runInNewContext(`${renderCabinet}\nrenderCabinet();`, context);
-  assert.equal(elements['cabinet-stats'].hidden, false);
-  assert.deepEqual(calls, [['admin', true], ['access', true], ['departments', true], ['stats']]);
+  assert.equal(elements['cabinet-grid'].hidden, true);
+  assert.equal(elements['cabinet-stats'].hidden, true);
+  assert.equal(elements['profile-content'].innerHTML, '');
+  assert.equal(elements['cabinet-queue'].innerHTML, '');
+  assert.deepEqual(calls, [['admin', true], ['access', true], ['departments', true]]);
 
   calls.length = 0;
   elements['cabinet-stats'].hidden = true;
   context.cabinetData.user.admin = false;
   runInNewContext(`${renderCabinet}\nrenderCabinet();`, context);
+  assert.equal(elements['cabinet-grid'].hidden, false);
   assert.equal(elements['cabinet-stats'].hidden, false);
   assert.deepEqual(calls, [['admin', false], ['access', false], ['departments', false], ['stats']]);
 });
 
-test('loadCabinet requests statistics for an administrator', async () => {
+test('loadCabinet skips personal statistics for an administrator', async () => {
   const loadCabinet = source.slice(source.indexOf('async function loadCabinet()'), source.indexOf('\nfunction stopCabinet('));
   const requests = [], calls = [];
   const elements = {
@@ -400,7 +405,7 @@ test('loadCabinet requests statistics for an administrator', async () => {
   };
   await runInNewContext(`${loadCabinet}\nloadCabinet();`, context);
   assert.deepEqual(requests, ['cabinet.php?data=1']);
-  assert.deepEqual(calls, ['period', 'stats']);
+  assert.deepEqual(calls, [], 'Administrator cabinet does not request the employee statistics');
 });
 
 test('cabinet rendering errors are not reported as network failures', async () => {
@@ -442,7 +447,7 @@ test('refreshCabinet requests statistics for administrators and operators', () =
     loadCabinetStats: () => calls.push('stats'),
   };
   runInNewContext(`${refreshCabinet}\nrefreshCabinet();`, context);
-  assert.deepEqual(calls, ['stop', 'cabinet', 'stats']);
+  assert.deepEqual(calls, ['stop', 'cabinet']);
 
   context.account.user.admin = false;
   calls.length = 0;

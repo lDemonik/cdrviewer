@@ -1,4 +1,4 @@
-import { DIRECTIONS, QUEUE_STATUS, queueSummary, localDate, periodDates, duration, talkDurationLabel, escapeHtml as e, callResult, chainLabel } from './domain.js?v=20261221-49';
+import { DIRECTIONS, QUEUE_STATUS, queueSummary, localDate, periodDates, duration, talkDurationLabel, escapeHtml as e, callResult, chainLabel } from './domain.js?v=20261221-50';
 
 const $ = id => document.getElementById(id);
 const icon = (name, className = '') => `<svg class="${className}" aria-hidden="true"><use href="#i-${name}"/></svg>`;
@@ -1822,7 +1822,7 @@ function fillExtensions(selected = '') {
 function resetUserForm(user = null) {
   $('user-form').reset(); $('user-error').hidden = true;
   $('user-form').dataset.login = user?.login || '';
-  $('user-form-title').textContent = user ? `Изменить кабинет ${user.login}` : 'Новый кабинет';
+  $('user-form-title').textContent = user ? `Изменить учётную запись ${user.login}` : 'Новая учётная запись';
   $('user-form').elements.login.readOnly = Boolean(user);
   $('user-form').elements.password.required = !user;
   $('user-password-label').textContent = user ? 'Новый пароль (необязательно)' : 'Пароль';
@@ -1978,7 +1978,7 @@ function renderJournalPolicy(data) {
   if (personal) personal.checked = mode === 'personal';
   const note = $('journal-policy-note');
   if (note) note.textContent = mode === 'personal'
-    ? 'Журнал, общая аналитика и мониторинг требуют входа. Управление отдельными областями — в таблице кабинетов.'
+    ? 'Журнал, общая аналитика и мониторинг требуют входа. Управление отдельными областями — в таблице учётных записей.'
     : 'Действуют переключатели разделов ниже; персональные правила сохраняются, но не применяются.';
   const status = $('journal-policy-status'); if (status) status.textContent = '';
   const error = $('journal-policy-error'); if (error) error.hidden = true;
@@ -2281,8 +2281,8 @@ $('locked-login').onclick = openLogin;
 $('admin-users').onclick = async event => {
   const edit = event.target.closest('[data-edit-user]'), remove = event.target.closest('[data-delete-user]');
   if (edit) { resetUserForm(cabinetData.users.find(user => user.login === edit.dataset.editUser)); $('user-form').elements.name.focus(); }
-  if (remove && confirm(`Удалить кабинет ${remove.dataset.deleteUser}?`)) {
-    try { await cabinetPost('deleteUser', { login: remove.dataset.deleteUser }); toast('Кабинет удалён'); resetUserForm(); refreshCabinet(); }
+  if (remove && confirm(`Удалить учётную запись ${remove.dataset.deleteUser}?`)) {
+    try { await cabinetPost('deleteUser', { login: remove.dataset.deleteUser }); toast('Учётная запись удалена'); resetUserForm(); refreshCabinet(); }
     catch (error) { toast(error instanceof TypeError ? 'Сервер недоступен' : error.message); }
   }
 };
@@ -2332,7 +2332,7 @@ $('user-form').onsubmit = async event => {
   try {
     await cabinetPost('saveUser', payload);
     journalEditorDirty = false;
-    toast(create ? 'Кабинет создан' : 'Кабинет сохранён'); resetUserForm(); refreshCabinet();
+    toast(create ? 'Учётная запись создана' : 'Учётная запись сохранена'); resetUserForm(); refreshCabinet();
   } catch (error) {
     $('user-error').textContent = error instanceof TypeError ? 'Сервер недоступен' : error.message; $('user-error').hidden = false;
   }

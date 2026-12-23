@@ -9,7 +9,7 @@
   <title>CDRViewer · Журнал звонков</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='12' fill='%23123a33'/%3E%3Cpath d='M11 24v-8m6 14V10m6 17V13m6 10v-6' stroke='%238ae3ba' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="./assets/styles.css?v=20261221-54">
-  <script type="module" src="./assets/app.js?v=20261221-49"></script>
+  <script type="module" src="./assets/app.js?v=20261221-50"></script>
 </head>
 <body data-view="calls" data-boot="pending">
   <svg class="icon-library" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -127,10 +127,10 @@
           </section>
         </div>
         <section class="panel cabinet-admin" id="cabinet-admin" aria-labelledby="admin-title" hidden>
-          <div class="queue-heading"><div><h2 id="admin-title">Управление кабинетами</h2><span class="queue-interval">привязка учётной записи к номеру Asterisk</span></div></div>
+          <div class="queue-heading"><div><h2 id="admin-title">Управление учётными записями</h2><span class="queue-interval">привязка учётной записи к номеру Asterisk</span></div></div>
           <div class="table-scroll"><table class="admin-table"><thead><tr><th>Логин</th><th>Название</th><th>Роль</th><th>Внутренний номер</th><th>Журнал звонков</th><th><span class="sr-only">Действия</span></th></tr></thead><tbody id="admin-users"></tbody></table></div>
           <form id="user-form" class="user-form" autocomplete="off">
-            <strong id="user-form-title">Новый кабинет</strong>
+            <strong id="user-form-title">Новая учётная запись</strong>
             <label>Логин<input name="login" required maxlength="32" pattern="[A-Za-z0-9._\-]{3,32}" title="От 3 до 32 латинских букв, цифр и знаков . _ -"></label>
             <label>Название<input name="name" required maxlength="80"></label>
             <label>Номер<select name="extension" id="user-extension"></select></label>

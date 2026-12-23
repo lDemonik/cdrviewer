@@ -1,4 +1,4 @@
-import { DIRECTIONS, QUEUE_STATUS, queueSummary, localDate, periodDates, duration, talkDurationLabel, escapeHtml as e, callResult, chainLabel } from './domain.js?v=20261223-55';
+import { DIRECTIONS, QUEUE_STATUS, queueSummary, localDate, periodDates, duration, talkDurationLabel, escapeHtml as e, callResult, chainLabel } from './domain.js?v=20261223-56';
 
 const $ = id => document.getElementById(id);
 const icon = (name, className = '') => `<svg class="${className}" aria-hidden="true"><use href="#i-${name}"/></svg>`;
@@ -1839,7 +1839,7 @@ function renderDepartmentAdmin(data) {
 function renderAdmin(data) {
   $('cabinet-admin').hidden = !data.user.admin;
   if (!data.user.admin) return;
-  const key = JSON.stringify([data.users, data.extensions]);
+  const key = JSON.stringify([data.users, data.extensions, data.journalPolicy?.mode]);
   if (key === cabinetUsersKey) return;
   cabinetUsersKey = key;
   const names = Object.fromEntries((data.extensions || []).map(item => [item.extension, item.name]));
@@ -1848,10 +1848,13 @@ function renderAdmin(data) {
   $('admin-users').innerHTML = data.users.map(user => `<tr><td>${e(user.login)}</td><td>${e(user.name)}</td><td>${e(roleLabel(user))}</td><td>${user.extension ? `${e(user.extension)}${names[user.extension] ? ` · ${e(names[user.extension])}` : ''}` : '—'}</td><td>${e(journalLabel(user))}${user.journalError ? ' · ошибка' : ''}</td><td class="admin-actions"><button type="button" class="text-button" data-edit-user="${e(user.login)}">Изменить</button>${user.login === 'admin' ? '' : `<button type="button" class="text-button danger" data-delete-user="${e(user.login)}">Удалить</button>`}</td></tr>`).join('');
   if (!$('user-form').contains(document.activeElement)) fillExtensions($('user-extension').value);
   const journalBox = $('user-journal-access');
-  if (journalBox && !$('user-form').dataset.login && !journalEditorDirty) {
-    const personal = typeof cabinetData !== 'undefined' && cabinetData?.journalPolicy?.mode === 'personal';
+  if (journalBox) {
+    const personal = data.journalPolicy?.mode === 'personal';
+    const login = $('user-form').dataset.login;
+    if (personal && !journalEditorDirty && (journalBox.hidden || !login)) {
+      resetJournalAccessForm(login ? data.users.find(user => user.login === login) : null);
+    }
     journalBox.hidden = !personal;
-    if (personal && typeof resetJournalAccessForm === 'function') resetJournalAccessForm(null);
   }
 }
 
@@ -1881,24 +1884,41 @@ function resetUserForm(user = null) {
   role.value = user?.role === 'admin' || user?.role === 'supervisor' ? user.role : 'operator';
   // The built-in admin account is always an administrator; the server enforces this too.
   role.disabled = user?.login === 'admin';
-  role.title = role.disabled ? 'У администратора роль всегда администратора' : '';
-  role.onchange = syncRoleHint;
+  role.title = role.disabled ? 'Роль этой учётной записи изменить нельзя' : '';
   fillExtensions(user?.extension || '');
   syncRoleHint();
   if (typeof resetJournalAccessForm === 'function') resetJournalAccessForm(user);
 }
 
-var ROLE_HINTS = {
-  operator: 'Оператор — обычный пользователь с выданными правами.',
-  supervisor: 'Руководитель смены — дополнительно прослушивание (ChanSpy) и подсказки сотруднику (whisper) в разрешённой области.',
-  admin: 'Администратор — полные права системы.',
+const ROLE_HINTS = {
+  operator: 'Обычный пользователь с выданными правами.',
+  supervisor: 'Дополнительно прослушивание (ChanSpy) и подсказки сотруднику (whisper) в разрешённой области.',
+  admin: 'Полные права системы.',
 };
 
-function syncRoleHint() {
+function syncRoleHint(show = false) {
   const hint = $('user-role-hint');
-  const form = $('user-form');
-  if (!hint || !form?.elements?.role) return;
-  hint.textContent = ROLE_HINTS[form.elements.role.value] || ROLE_HINTS.operator;
+  hint.hidden = !show;
+  $('user-role-help').setAttribute('aria-expanded', String(show));
+  hint.textContent = ROLE_HINTS[$('user-form').elements.role.value] || ROLE_HINTS.operator;
+  if (show && hint.getBoundingClientRect().top < 0) hint.scrollIntoView({ block: 'nearest' });
+}
+
+function bindRoleHint() {
+  const field = $('user-role-field'), hint = $('user-role-hint');
+  const role = $('user-form').elements.role;
+  role.onpointerdown = () => { if (!hint.hidden) syncRoleHint(); };
+  role.onchange = () => syncRoleHint(true);
+  $('user-role-help').onclick = () => syncRoleHint(hint.hidden);
+  const closeOutside = event => {
+    if (!hint.hidden && !field.contains(event.target)) syncRoleHint();
+  };
+  document.addEventListener('click', closeOutside);
+  document.addEventListener('focusin', closeOutside);
+  document.addEventListener('keydown', event => {
+    if (!hint.hidden && event.key === 'Escape') syncRoleHint();
+  });
+  syncRoleHint();
 }
 
 function journalAccessEmpty(mode = 'none') {
@@ -2379,6 +2399,7 @@ $('department-form').onsubmit = async event => {
     $('department-error').hidden = false;
   }
 };
+bindRoleHint();
 $('user-cancel').onclick = () => resetUserForm();
 $('user-form').onsubmit = async event => {
   event.preventDefault();
@@ -2404,7 +2425,7 @@ $('user-form').onsubmit = async event => {
 $('user-journal-mode')?.addEventListener('change', () => { journalEditorDirty = true; clearJournalPreview(); renderJournalAccessFields(); });
 $('user-journal-children')?.addEventListener('change', () => { journalEditorDirty = true; clearJournalPreview(); });
 $('user-journal-masks')?.addEventListener('input', () => { journalEditorDirty = true; clearJournalPreview(); });
-$('user-journal-departments')?.addEventListener('change', () => {
+$('user-journal-department-list')?.addEventListener('change', () => {
   journalEditorDirty = true;
   const box = $('user-journal-access');
   if (box) box.dataset.departmentIds = JSON.stringify([...box.querySelectorAll('[data-journal-department]:checked')].map(input => input.value));
@@ -2414,7 +2435,10 @@ $('user-journal-departments')?.addEventListener('change', () => {
   $(id)?.addEventListener('change', () => { journalEditorDirty = true; renderJournalAccessFields(); clearJournalPreview(); });
 });
 $('user-journal-preview')?.addEventListener('click', () => previewJournalAccess());
-$('user-extension')?.addEventListener('change', () => { journalEditorDirty = true; clearJournalPreview(); });
+$('user-extension')?.addEventListener('change', () => {
+  if (!$('user-journal-access').hidden) journalEditorDirty = true;
+  clearJournalPreview();
+});
 $('journal-policy-form')?.addEventListener('change', () => {
   journalPolicyDirty = true;
   const status = $('journal-policy-status'); if (status) status.textContent = 'Есть изменения — нажмите «Сохранить режим»';

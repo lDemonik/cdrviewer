@@ -315,44 +315,89 @@ test('the department panel renders a nested tree and leaves assignments to the a
   assert.equal(operator['department-list'].innerHTML, '');
 });
 
-test('the cabinet form maps every role and locks the built-in administrator', () => {
+test('the account editor keeps fields compact and role help outside the label and layout', () => {
+  const form = dashboard.match(/<form id="user-form"[\s\S]*?<\/form>/)[0];
+  assert.doesNotMatch(form, /\sstyle=/);
+  assert.match(form, /<label for="user-role">Роль<\/label>/);
+  assert.match(form, /<select name="role" id="user-role" aria-describedby="user-role-hint">/);
+  assert.match(form, /<button type="button"[^>]+id="user-role-help"[^>]+aria-controls="user-role-hint" aria-expanded="false"/);
+  assert.match(form, /id="user-role-hint" role="tooltip" aria-live="polite" hidden/);
+  assert.ok(form.indexOf('name="password"') < form.indexOf('id="user-journal-access"'));
+  assert.ok(form.indexOf('id="user-journal-access"') < form.indexOf('type="submit"'));
+  assert.match(styles, /#user-form\{display:grid;grid-template-columns:minmax\(0,1fr\);max-width:672px/);
+  assert.match(styles, /#user-form\{grid-template-columns:repeat\(3,minmax\(0,1fr\)\)/);
+  assert.match(styles, /\.role-hint\{position:absolute;/);
+});
+
+test('the cabinet form maps every role, dismisses help and locks the built-in administrator', () => {
   const resetUserForm = source.slice(source.indexOf('function resetUserForm('), source.indexOf('\nfunction renderCabinet('));
   const form = {
     dataset: {}, reset() {},
     elements: { login: {}, name: {}, role: {}, password: {} },
   };
+  const events = {}, attrs = {}, scroll = [];
+  const help = { setAttribute: (name, value) => { attrs[name] = value; } };
+  const hint = { getBoundingClientRect: () => ({ top: -1 }), scrollIntoView: options => scroll.push(options.block) };
   const elements = {
     'user-form': form,
     'user-error': { hidden: true },
     'user-form-title': { textContent: '' },
     'user-password-label': { textContent: '' },
     'user-cancel': { hidden: true },
-    'user-role-hint': { textContent: '' },
+    'user-role-field': { contains: target => [form.elements.role, help, hint].includes(target) },
+    'user-role-hint': hint,
+    'user-role-help': help,
   };
-  const context = { $: id => elements[id], fillExtensions: () => {} };
-  const open = (user) => runInNewContext(`${resetUserForm}\nresetUserForm(${user ? JSON.stringify(user) : ''});`, context);
+  const context = { $: id => elements[id], fillExtensions: () => {},
+    document: { addEventListener: (type, handler) => { events[type] = handler; } } };
+  runInNewContext(`${resetUserForm}\nbindRoleHint();`, context);
+  const open = context.resetUserForm;
+  assert.equal(hint.hidden, true);
 
   open({ login: 'boss', name: 'Boss', extension: '', role: 'admin', admin: true });
   assert.equal(form.elements.role.value, 'admin');
   assert.equal(form.elements.role.disabled, false);
-  assert.equal(elements['user-role-hint'].textContent, 'Администратор — полные права системы.');
+  assert.equal(hint.textContent, 'Полные права системы.');
 
   open({ login: 'admin', name: 'Администратор', extension: '', role: 'admin', admin: true });
   assert.equal(form.elements.role.value, 'admin');
   assert.equal(form.elements.role.disabled, true);
+  help.onclick();
+  assert.equal(hint.hidden, false);
+  assert.equal(attrs['aria-expanded'], 'true');
 
   open({ login: 'lead', name: 'Lead', extension: '', role: 'supervisor', admin: false });
   assert.equal(form.elements.role.value, 'supervisor');
   assert.equal(form.elements.role.disabled, false);
-  assert.match(elements['user-role-hint'].textContent, /ChanSpy.*whisper/i);
+  assert.equal(hint.hidden, true);
+  assert.equal(attrs['aria-expanded'], 'false');
+  assert.equal(hint.textContent, 'Дополнительно прослушивание (ChanSpy) и подсказки сотруднику (whisper) в разрешённой области.');
 
   open(null);
   assert.equal(form.elements.role.value, 'operator');
   assert.equal(form.elements.role.disabled, false);
-  assert.equal(elements['user-role-hint'].textContent, 'Оператор — обычный пользователь с выданными правами.');
+  assert.equal(hint.textContent, 'Обычный пользователь с выданными правами.');
   form.elements.role.value = 'supervisor';
   form.elements.role.onchange();
-  assert.match(elements['user-role-hint'].textContent, /Руководитель смены.*ChanSpy/i);
+  assert.equal(hint.hidden, false);
+  assert.match(hint.textContent, /^Дополнительно .*ChanSpy.*whisper/);
+  assert.deepEqual(scroll, ['nearest', 'nearest']);
+  events.click({ target: form.elements.role });
+  assert.equal(hint.hidden, false);
+  events.keydown({ key: 'Escape' });
+  assert.equal(hint.hidden, true);
+  help.onclick();
+  events.focusin({ target: form.elements.password });
+  assert.equal(hint.hidden, true);
+  help.onclick();
+  events.click({ target: form });
+  assert.equal(hint.hidden, true);
+  help.onclick();
+  form.elements.role.onpointerdown();
+  assert.equal(hint.hidden, true);
+  help.onclick();
+  help.onclick();
+  assert.equal(hint.hidden, true);
 });
 
 test('renderCabinet hides personal blocks for administrators and keeps statistics for operators', () => {

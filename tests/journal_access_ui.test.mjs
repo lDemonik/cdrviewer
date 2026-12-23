@@ -11,7 +11,9 @@ test('administrator cabinet exposes journal policy and per-user access controls'
   const cabinet = dashboard.slice(dashboard.indexOf('<section id="cabinet-view"'), dashboard.indexOf('class="panel calls-panel"'));
   for (const id of ['journal-policy-form', 'journal-policy-standard', 'journal-policy-personal',
     'journal-policy-submit', 'journal-policy-status', 'journal-policy-error', 'user-journal-access',
-    'user-journal-mode', 'user-journal-departments', 'user-journal-children', 'user-journal-masks',
+    'user-journal-mode', 'user-journal-departments', 'user-journal-department-list', 'user-journal-children-row',
+    'user-journal-children', 'user-journal-masks-row', 'user-journal-masks', 'user-journal-flags-wrap',
+    'user-journal-flags', 'user-journal-preview-actions',
     'user-journal-listen', 'user-journal-download', 'user-journal-read-comments',
     'user-journal-edit-comments', 'user-journal-export', 'user-journal-preview',
     'user-journal-preview-result', 'user-journal-warning']) {
@@ -21,6 +23,65 @@ test('administrator cabinet exposes journal policy and per-user access controls'
   assert.match(dashboard, /id="calls-access-note"/);
   assert.ok(styles.includes('.journal-access-fields{'));
   assert.ok(styles.includes('.calls-access-note{'));
+});
+
+test('the account editor follows the policy and shows only fields used by the selected scope', () => {
+  const nodes = Object.fromEntries([...dashboard.matchAll(/id="(user-journal-[\w-]+)"/g)]
+    .map(([, id]) => [id, { dataset: {}, hidden: true }]));
+  const field = name => nodes[`user-journal-${name}`];
+  const user = { login: 'op', role: 'operator', journalRevision: 7, accountId: 'test',
+    journalAccess: { mode: 'combined', masks: ['11XX'], departmentIds: ['sales'], includeChildren: false,
+      canListen: true, canDownload: true, canReadComments: true, canEditComments: true } };
+  const data = { user: { admin: true }, users: [user], extensions: [], journalPolicy: { mode: 'standard' },
+    departments: [{ id: 'sales', name: 'Продажи' }] };
+  nodes['user-form'] = { dataset: { login: 'op' }, contains: () => false };
+  const context = createContext({
+    $: id => nodes[id] ??= {}, cabinetData: data, cabinetUsersKey: '', journalEditorDirty: false,
+    document: { activeElement: null }, fillExtensions() {}, e: String,
+  });
+  runInContext(source.slice(source.indexOf('function departmentTree('), source.indexOf('function fillExtensions('))
+    + source.slice(source.indexOf('function journalAccessEmpty('), source.indexOf('async function previewJournalAccess(')), context);
+  context.renderAdmin(data);
+  assert.equal(field('access').hidden, true);
+  data.journalPolicy.mode = 'personal';
+  context.renderAdmin(data);
+  assert.equal(field('access').hidden, false);
+  assert.equal(field('mode').value, 'combined');
+  assert.equal(field('masks').value, '11XX');
+  assert.equal(field('children').checked, false);
+  assert.match(field('department-list').innerHTML, /value="sales" checked/);
+  assert.equal(context.journalEditorBaseRevision, 7);
+  assert.equal(context.journalEditorAccountId, 'test');
+  for (const [mode, departments, masks] of [
+    ['none', false, false], ['own', false, false], ['all', false, false],
+    ['departments', true, false], ['masks', false, true], ['combined', true, true],
+  ]) {
+    field('mode').value = mode;
+    context.renderJournalAccessFields();
+    assert.equal(field('departments').hidden, !departments, mode);
+    assert.equal(field('children-row').hidden, !departments, mode);
+    assert.equal(field('masks-row').hidden, !masks, mode);
+    assert.equal(field('flags-wrap').hidden, mode === 'none', mode);
+    assert.equal(field('preview-actions').hidden, mode === 'none', mode);
+    assert.equal(field('preview').disabled, mode === 'none', mode);
+  }
+  field('listen').checked = field('read-comments').checked = false;
+  context.renderJournalAccessFields();
+  for (const id of ['download', 'edit-comments']) {
+    assert.equal(field(id).disabled, true);
+    assert.equal(field(id).checked, false);
+  }
+  context.journalEditorDirty = true;
+  field('masks').value = '21XX';
+  data.journalPolicy.mode = 'standard';
+  context.renderAdmin(data);
+  assert.equal(field('access').hidden, true);
+  data.journalPolicy.mode = 'personal';
+  context.renderAdmin(data);
+  assert.equal(field('masks').value, '21XX', 'a policy change preserves unsaved fields');
+  context.resetJournalAccessForm(null);
+  assert.equal(field('mode').value, 'none');
+  assert.equal(field('flags-wrap').hidden, true);
 });
 
 const guards = source.slice(source.indexOf('function sectionProtected('), source.indexOf('async function handleUnauthorized('));

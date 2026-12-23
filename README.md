@@ -26,18 +26,32 @@
 
 > Все имена, номера телефонов, звонки и показатели на скриншотах сгенерированы искусственно. Демонстрация не использует данные действующей АТС.
 
-| Журнал звонков | Карточка звонка |
-| --- | --- |
-| ![Журнал звонков](docs/screenshots/journal.png) | ![Карточка звонка](docs/screenshots/call-details.png) |
-| <div align="center"><strong>Аналитика</strong></div> | <div align="center"><strong>Мониторинг</strong></div> |
-| ![Аналитика](docs/screenshots/analytics.png) | ![Мониторинг](docs/screenshots/monitoring.png) |
-| <div align="center"><strong>Адресная книга</strong></div> | <div align="center"><strong>Доступ к разделам</strong></div> |
-| ![Адресная книга](docs/screenshots/directory.png) | ![Доступ к разделам](docs/screenshots/access-panel.png) |
-
-<div align="center">
-  <strong>Вход в личный кабинет</strong><br>
-  <img src="docs/screenshots/login.png" alt="Вход в личный кабинет">
-</div>
+<table>
+  <tr>
+    <th align="center">Журнал звонков</th>
+    <th align="center">Карточка звонка</th>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/screenshots/journal.png" alt="Журнал звонков"></td>
+    <td align="center"><img src="docs/screenshots/call-details.png" alt="Карточка звонка"></td>
+  </tr>
+  <tr>
+    <th align="center">Аналитика</th>
+    <th align="center">Мониторинг</th>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/screenshots/analytics.png" alt="Аналитика"></td>
+    <td align="center"><img src="docs/screenshots/monitoring.png" alt="Мониторинг"></td>
+  </tr>
+  <tr>
+    <th align="center">Адресная книга</th>
+    <th align="center">Доступ к разделам</th>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/screenshots/directory.png" alt="Адресная книга"></td>
+    <td align="center"><img src="docs/screenshots/access-panel.png" alt="Доступ к разделам"></td>
+  </tr>
+</table>
 
 ## Требования и совместимость
 

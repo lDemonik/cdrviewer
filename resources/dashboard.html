@@ -9,7 +9,7 @@
   <title>CDRViewer · Журнал звонков</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='12' fill='%23123a33'/%3E%3Cpath d='M11 24v-8m6 14V10m6 17V13m6 10v-6' stroke='%238ae3ba' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="./assets/styles.css?v=20261223-56">
-  <script type="module" src="./assets/app.js?v=20261223-52"></script>
+  <script type="module" src="./assets/app.js?v=20261223-53"></script>
 </head>
 <body data-view="calls" data-boot="pending">
   <svg class="icon-library" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -19,7 +19,6 @@
     <symbol id="i-book" viewBox="0 0 24 24"><path d="M5 4a2 2 0 0 1 2-2h12v20H7a2 2 0 0 1-2-2Z"/><path d="M5 17h14M9 7h6"/></symbol>
     <symbol id="i-headphones" viewBox="0 0 24 24"><path d="M4 14v-3a8 8 0 0 1 16 0v3"/><rect x="3" y="12" width="5" height="9" rx="2"/><rect x="16" y="12" width="5" height="9" rx="2"/></symbol>
     <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></symbol>
-    <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9 9a3 3 0 1 1 5 2c-2 1-2 2-2 3m0 3h.01"/></symbol>
     <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></symbol>
     <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M7 17 17 7M7 7h10v10"/></symbol>
     <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/></symbol>
@@ -46,7 +45,7 @@
       <button class="nav-item" data-view="directory"><svg><use href="#i-book"/></svg>Адресная книга</button>
       <button class="nav-item" data-view="cabinet" id="nav-cabinet" hidden><svg><use href="#i-user"/></svg>Личный кабинет</button>
     </nav>
-    <span class="server-label">Asterisk</span><button class="nav-item account-button" id="account-button" type="button"><svg><use href="#i-user"/></svg><span id="account-label">Войти</span></button><button class="nav-item help-button" id="help"><svg><use href="#i-help"/></svg>Помощь</button>
+    <span class="server-label">Asterisk</span><button class="nav-item account-button" id="account-button" type="button"><svg><use href="#i-user"/></svg><span id="account-label">Войти</span></button>
   </header>
   <div class="main-shell">
     <header class="topbar">
@@ -303,7 +302,6 @@
     </main>
   </div>
   <dialog id="call-dialog" class="call-dialog" aria-labelledby="call-dialog-title"><div class="dialog-top"><span class="eyebrow">ДЕТАЛИ ЗВОНКА</span><button class="icon-button" id="close-call" aria-label="Закрыть карточку"><svg><use href="#i-close"/></svg></button></div><div id="call-details"></div></dialog>
-  <dialog id="info-dialog" class="info-dialog" aria-labelledby="info-title"><div class="dialog-top"><span class="eyebrow">CDRVIEWER</span><button class="icon-button" id="close-info" aria-label="Закрыть окно"><svg><use href="#i-close"/></svg></button></div><div id="info-content"></div></dialog>
   <dialog id="missed-numbers-dialog" class="info-dialog" aria-labelledby="missed-numbers-title"><div class="dialog-top"><span class="eyebrow">ПРОПУЩЕНО БЕЗ ПЕРЕЗВОНА</span><button class="icon-button" id="close-missed-numbers" aria-label="Закрыть окно"><svg><use href="#i-close"/></svg></button></div><h2 id="missed-numbers-title">Номера без перезвона сегодня</h2><div id="missed-numbers"></div></dialog>
   <dialog id="login-dialog" class="info-dialog login-dialog" aria-labelledby="login-title"><div class="dialog-top"><span class="eyebrow">ЛИЧНЫЙ КАБИНЕТ</span><button class="icon-button" id="close-login" aria-label="Закрыть окно"><svg><use href="#i-close"/></svg></button></div>
     <form id="login-form" class="login-form"><h2 id="login-title">Вход</h2><p id="login-hint" hidden>Задайте пароль администратора. После этого вход без пароля станет невозможен</p>

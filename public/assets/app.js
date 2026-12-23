@@ -1,4 +1,4 @@
-import { DIRECTIONS, QUEUE_STATUS, queueSummary, localDate, periodDates, duration, talkDurationLabel, escapeHtml as e, callResult, chainLabel } from './domain.js?v=20261223-52';
+import { DIRECTIONS, QUEUE_STATUS, queueSummary, localDate, periodDates, duration, talkDurationLabel, escapeHtml as e, callResult, chainLabel } from './domain.js?v=20261223-53';
 
 const $ = id => document.getElementById(id);
 const icon = (name, className = '') => `<svg class="${className}" aria-hidden="true"><use href="#i-${name}"/></svg>`;
@@ -1047,12 +1047,6 @@ function editComment(button) {
   };
 }
 
-function info(title, content) {
-  $('info-content').innerHTML = `<h2 id="info-title">${title}</h2>${content}`;
-  $('info-dialog').showModal();
-}
-
-
 const options = list => list.map(([value, text]) => `<option value="${e(value)}">${e(text)}</option>`).join('');
 function filterCell({ kind, field, label }) {
   if (kind === 'period') return `<div class="journal-periods" role="group" aria-label="Быстрый период"><button type="button" data-journal-period="yesterday" aria-pressed="false">Вчера</button><button type="button" data-journal-period="today" aria-pressed="false">Сегодня</button><button type="button" data-journal-period="week" aria-pressed="false">7 дней</button><button type="button" data-journal-period="month" aria-pressed="false">30 дней</button></div><span class="sf-sep">С</span><input type="date" id="date-from" aria-label="Дата начала" required><input type="time" name="from_time" value="00:00" aria-label="Время с"><span class="sf-sep">по</span><input type="date" id="date-to" aria-label="Дата окончания" required><input type="time" name="to_time" value="23:59" aria-label="Время по">`;
@@ -1191,7 +1185,6 @@ $('call-dialog').addEventListener('close', () => {
   if ($('call-dialog').open) return;
   historyController?.abort(); pauseCallAudio();
 });
-$('close-info').onclick = () => $('info-dialog').close();
 $('close-missed-numbers').onclick = () => $('missed-numbers-dialog').close();
 $('missed-numbers-button').onclick = showMissedNumbers;
 document.querySelectorAll('dialog').forEach(dialog => dialog.addEventListener('click', event => {
@@ -1221,7 +1214,6 @@ $('export').onclick = async () => {
     $('export').disabled = fromAnalytics ? !analytics.summary.total : !journal.total;
   }
 };
-$('help').onclick = () => info('Быстрый старт', '<ul class="help-list"><li>Выберите день или период. Кнопка обновления перезагружает данные с АТС.</li><li>«Фильтры» ищут ровно то, что видно в строке журнала: кто звонил, куда звонили, каналы, комментарий, длительность и статус звонка. В полях «Кто звонил» и «Куда звонили» можно указать несколько номеров через запятую, пробел или точку с запятой, либо маску Asterisk, например _1XXX. Отметка «Не» исключает звонок целиком, поэтому найденное и исключённое всегда дают весь период.</li><li>Все фильтры, число строк на странице и «Только с записью» применяются по кнопке «Искать». Сортировка по заголовку столбца применяется сразу и число найденных звонков не меняет.</li><li>Статус звонка показывает, чем звонок закончился для клиента: «Ответил сотрудник», «Ответ без сотрудника» (ответила АТС), «Не дождался ответа» (клиент положил трубку до очереди), «Без ответа оператора» (клиент положил трубку в очереди), «Никто не ответил», «Занято», «Ошибка».</li><li>Вошедшие пользователи могут сохранять личные шаблоны фильтров, применять их из списка и при необходимости открывать к ним доступ другим пользователям.</li><li>Кнопка ▶ в колонке «Запись» открывает небольшой плеер: перемотка, громкость и скачивание записи. Иконка в колонке «Детали звонка» открывает подробности звонка.</li><li>CSV содержит все найденные звонки, а не только текущую страницу.</li></ul><p>«Без ответа» в сводке включает все статусы, кроме ответа сотрудника. Время указано по часам АТС. Все данные берутся из базы CDR.</p>');
 document.querySelectorAll('.nav [data-view]').forEach(button => button.onclick = () => setView(button.dataset.view));
 document.querySelectorAll('[data-period]').forEach(button => button.onclick = () => { setAnalyticsPeriod(button.dataset.period); loadAnalytics(); });
 $('analytics-dates').onsubmit = event => { event.preventDefault(); loadAnalytics(); };

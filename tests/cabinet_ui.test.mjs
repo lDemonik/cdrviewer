@@ -537,3 +537,10 @@ test('cabinet queue rendering keeps the selected status filter', () => {
   assert.deepEqual(rendered.shown.map(queue => queue.name), ['sales']);
   assert.deepEqual(rendered.shown.flatMap(queue => queue.members.map(member => member.status)), ['paused']);
 });
+
+test('help button and its modal are removed from the interface', () => {
+  assert.ok(!dashboard.includes('id="help"'));
+  assert.ok(!dashboard.includes('>Помощь<'));
+  assert.ok(!dashboard.includes('id="info-dialog"'));
+  assert.ok(!source.includes("$('help').onclick"));
+});

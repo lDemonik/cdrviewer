@@ -29,12 +29,15 @@
 | Журнал звонков | Карточка звонка |
 | --- | --- |
 | ![Журнал звонков](docs/screenshots/journal.png) | ![Карточка звонка](docs/screenshots/call-details.png) |
-| **Аналитика** | **Мониторинг** |
+| <div align="center"><strong>Аналитика</strong></div> | <div align="center"><strong>Мониторинг</strong></div> |
 | ![Аналитика](docs/screenshots/analytics.png) | ![Мониторинг](docs/screenshots/monitoring.png) |
-| **Адресная книга** | **Доступ к разделам** |
+| <div align="center"><strong>Адресная книга</strong></div> | <div align="center"><strong>Доступ к разделам</strong></div> |
 | ![Адресная книга](docs/screenshots/directory.png) | ![Доступ к разделам](docs/screenshots/access-panel.png) |
 
-![Вход в личный кабинет](docs/screenshots/login.png)
+<div align="center">
+  <strong>Вход в личный кабинет</strong><br>
+  <img src="docs/screenshots/login.png" alt="Вход в личный кабинет">
+</div>
 
 ## Требования и совместимость
 

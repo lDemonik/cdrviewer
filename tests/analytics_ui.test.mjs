@@ -36,9 +36,9 @@ test('analytics keeps only the report essentials', () => {
     assert.ok(styles.includes(`.${className}`), `missing analytics style .${className}`);
   }
   assert.ok(!styles.includes('.analytics-settings'));
-  assert.ok(dashboard.includes('styles.css?v=20261223-55'));
-  assert.ok(dashboard.includes('app.js?v=20261223-51'));
-  assert.ok(source.includes('./domain.js?v=20261223-51'));
+  assert.ok(dashboard.includes('styles.css?v=20261223-56'));
+  assert.ok(dashboard.includes('app.js?v=20261223-52'));
+  assert.ok(source.includes('./domain.js?v=20261223-52'));
   assert.ok(dashboard.includes('id="analytics-loading"'));
   assert.ok(dashboard.includes('Пропущено без перезвона сегодня'));
   assert.ok(dashboard.includes('Брошенные клиентом'));

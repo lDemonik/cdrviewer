@@ -332,3 +332,4 @@ body:not([data-boot="ready"]) .page-footer{display:none!important}
 .department-name-cell[data-depth="11"]{padding-left:188px}
 .department-name-cell[data-depth="12"]{padding-left:204px}
 #filter-template-status{min-width:0;max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:10px;color:var(--muted)}
+.user-form .role-hint{max-width:260px;color:var(--muted);font-size:10px;font-weight:400;line-height:1.45;white-space:normal}

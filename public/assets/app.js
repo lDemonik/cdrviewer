@@ -1,4 +1,4 @@
-import { DIRECTIONS, QUEUE_STATUS, queueSummary, localDate, periodDates, duration, talkDurationLabel, escapeHtml as e, callResult, chainLabel } from './domain.js?v=20261223-51';
+import { DIRECTIONS, QUEUE_STATUS, queueSummary, localDate, periodDates, duration, talkDurationLabel, escapeHtml as e, callResult, chainLabel } from './domain.js?v=20261223-52';
 
 const $ = id => document.getElementById(id);
 const icon = (name, className = '') => `<svg class="${className}" aria-hidden="true"><use href="#i-${name}"/></svg>`;
@@ -1890,8 +1890,23 @@ function resetUserForm(user = null) {
   // The built-in admin account is always an administrator; the server enforces this too.
   role.disabled = user?.login === 'admin';
   role.title = role.disabled ? 'У администратора роль всегда администратора' : '';
+  role.onchange = syncRoleHint;
   fillExtensions(user?.extension || '');
+  syncRoleHint();
   if (typeof resetJournalAccessForm === 'function') resetJournalAccessForm(user);
+}
+
+var ROLE_HINTS = {
+  operator: 'Оператор: разделы по выданным правам; звонки из адресной книги доступны при привязанном номере. Прослушивание и подсказки (ChanSpy) недоступны.',
+  supervisor: 'Руководитель смены: как оператор, плюс прослушивание (ChanSpy) и подсказки сотруднику (whisper) в разрешённой области; полный журнал автоматически не выдаётся. Звонки из адресной книги доступны.',
+  admin: 'Администратор: полный доступ к журналу, ChanSpy и подсказкам, управление учётными записями, правами журнала, отделами и обслуживанием. Звонки из адресной книги доступны.',
+};
+
+function syncRoleHint() {
+  const hint = $('user-role-hint');
+  const form = $('user-form');
+  if (!hint || !form?.elements?.role) return;
+  hint.textContent = ROLE_HINTS[form.elements.role.value] || ROLE_HINTS.operator;
 }
 
 function journalAccessEmpty(mode = 'none') {

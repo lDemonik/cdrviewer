@@ -322,11 +322,17 @@ test('the account editor keeps fields compact and role help outside the label an
   assert.match(form, /<select name="role" id="user-role" aria-describedby="user-role-hint">/);
   assert.match(form, /<button type="button"[^>]+id="user-role-help"[^>]+aria-controls="user-role-hint" aria-expanded="false"/);
   assert.match(form, /id="user-role-hint" role="tooltip" aria-live="polite" hidden/);
-  assert.ok(form.indexOf('name="password"') < form.indexOf('id="user-journal-access"'));
-  assert.ok(form.indexOf('id="user-journal-access"') < form.indexOf('type="submit"'));
-  assert.match(styles, /#user-form\{display:grid;grid-template-columns:minmax\(0,1fr\);max-width:672px/);
-  assert.match(styles, /#user-form\{grid-template-columns:repeat\(3,minmax\(0,1fr\)\)/);
+  const row = form.slice(0, form.indexOf('<fieldset id="user-journal-access"'));
+  assert.match(row, /<strong id="user-form-title">Новая учётная запись<\/strong>/);
+  assert.deepEqual([...row.matchAll(/<(?:input|select) name="(\w+)"/g)].map(match => match[1]),
+    ['login', 'name', 'extension', 'role', 'password']);
+  assert.match(row, /name="password"[\s\S]*class="user-actions">\s*<button [^>]*type="submit">Сохранить<\/button>[\s\S]*id="user-cancel" hidden/);
+  assert.match(styles, /#user-form\{display:grid;grid-template-columns:minmax\(0,1fr\);max-width:1104px/);
+  assert.match(styles, /@container \(min-width:432px\)\{\s*#user-form\{grid-template-columns:repeat\(2,minmax\(0,240px\)\)/);
+  assert.match(styles, /@container \(min-width:928px\)\{\s*#user-form\{grid-template-columns:repeat\(2,minmax\(0,150px\)\) minmax\(0,190px\) 196px 166px max-content\}/);
+  assert.match(styles, /\.user-form>strong,\.user-form>\.queue-error\{[^}]*grid-column:1\/-1/);
   assert.match(styles, /\.role-hint\{position:absolute;/);
+  assert.match(styles, /\.role-hint\{left:auto;right:0;width:272px\}/);
 });
 
 test('the cabinet form maps every role, dismisses help and locks the built-in administrator', () => {

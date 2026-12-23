@@ -21,7 +21,10 @@ test('administrator cabinet exposes journal policy and per-user access controls'
   }
   assert.match(cabinet, /<th>Журнал звонков<\/th>/);
   assert.match(dashboard, /id="calls-access-note"/);
-  assert.ok(styles.includes('.journal-access-fields{'));
+  assert.match(cabinet, /id="user-cancel"[^>]*>[^<]*<\/button>\s*<\/div>\s*<fieldset id="user-journal-access" class="journal-access-fields" hidden>/);
+  assert.match(styles, /\.journal-access-fields\{grid-column:1\/-1;[^}]*max-width:696px/);
+  assert.match(styles, /\.journal-row select,#user-journal-masks\{max-width:240px\}/);
+  assert.doesNotMatch(styles, /#user-form:has\(\.journal-access-fields|\.journal-access-fields[^{]*\+\.user-actions/);
   assert.ok(styles.includes('.calls-access-note{'));
 });
 
@@ -78,6 +81,7 @@ test('the account editor follows the policy and shows only fields used by the se
   assert.equal(field('access').hidden, true);
   data.journalPolicy.mode = 'personal';
   context.renderAdmin(data);
+  assert.equal(field('access').hidden, false);
   assert.equal(field('masks').value, '21XX', 'a policy change preserves unsaved fields');
   context.resetJournalAccessForm(null);
   assert.equal(field('mode').value, 'none');

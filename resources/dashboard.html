@@ -8,8 +8,8 @@
   <meta name="app-version" content="{{APP_VERSION}}">
   <title>CDRViewer · Журнал звонков</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='12' fill='%23123a33'/%3E%3Cpath d='M11 24v-8m6 14V10m6 17V13m6 10v-6' stroke='%238ae3ba' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="./assets/styles.css?v=20261223-59">
-  <script type="module" src="./assets/app.js?v=20261223-57"></script>
+  <link rel="stylesheet" href="./assets/styles.css?v=20261223-60">
+  <script type="module" src="./assets/app.js?v=20261223-58"></script>
 </head>
 <body data-view="calls" data-boot="pending">
   <svg class="icon-library" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -132,8 +132,7 @@
             <strong id="user-form-title">Новая учётная запись</strong>
             <label>Логин<input name="login" required maxlength="32" pattern="[A-Za-z0-9._\-]{3,32}" title="От 3 до 32 латинских букв, цифр и знаков . _ -"></label>
             <label>Название<input name="name" required maxlength="80"></label>
-            <label><span id="user-password-label">Пароль</span><input name="password" type="password" minlength="4" maxlength="200" autocomplete="new-password" required></label>
-            <label class="user-number">Внутренний номер<select name="extension" id="user-extension"></select></label>
+            <label>Номер<select name="extension" id="user-extension"></select></label>
             <div class="user-role" id="user-role-field">
               <label for="user-role">Роль</label>
               <select name="role" id="user-role" aria-describedby="user-role-hint"><option value="operator">Оператор</option><option value="supervisor">Руководитель смены</option><option value="admin">Администратор</option></select>
@@ -141,6 +140,10 @@
                 <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-9v.5"/></svg>
               </button>
               <small class="role-hint" id="user-role-hint" role="tooltip" aria-live="polite" hidden></small>
+            </div>
+            <label><span id="user-password-label">Пароль</span><input name="password" type="password" minlength="4" maxlength="200" autocomplete="new-password" required></label>
+            <div class="user-actions">
+              <button class="button primary" type="submit">Сохранить</button><button class="button" type="button" id="user-cancel" hidden>Отменить</button>
             </div>
             <fieldset id="user-journal-access" class="journal-access-fields" hidden>
               <legend>Журнал звонков</legend>
@@ -172,9 +175,6 @@
               <div class="journal-row" id="user-journal-preview-actions"><button type="button" class="text-button" id="user-journal-preview">Проверить доступ</button><span id="user-journal-preview-result" role="status"></span></div>
               <p class="access-note" id="user-journal-warning" hidden></p>
             </fieldset>
-            <div class="user-actions">
-              <button class="button primary" type="submit">Сохранить</button><button class="button" type="button" id="user-cancel" hidden>Отменить</button>
-            </div>
             <p class="queue-error" id="user-error" role="alert" hidden></p>
           </form>
         </section>

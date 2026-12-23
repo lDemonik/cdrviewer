@@ -35,7 +35,10 @@ test('widgets, controls and buttons use shared spacing tokens', () => {
   assert.match(ui, /\.sf-template-controls,.+\.queue-tools\{gap:var\(--ui-control-gap\)\}/);
   assert.match(ui, /\.login-form input\{height:var\(--ui-button-height\)\}/);
   assert.match(styles, /\.queue-groups\.many \.queue-members\{[^}]*padding:var\(--space-1\) 6px/);
-  assert.match(dashboard, /styles\.css\?v=20261223-59/);
+  assert.match(ui, /\.user-form\{[^}]*align-items:end;[^}]*padding:var\(--cabinet-pad\)/);
+  assert.match(ui, /#user-form\{[^}]*gap:var\(--ui-control-gap\)/);
+  assert.match(ui, /\.user-actions\{display:flex;flex-wrap:wrap;gap:var\(--ui-control-gap\)/);
+  assert.match(dashboard, /styles\.css\?v=20261223-60/);
 });
 
 test('each live widget filters itself with a full-width search field', () => {
